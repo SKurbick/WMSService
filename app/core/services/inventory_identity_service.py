@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from decimal import Decimal
 
 from app.core.inventory_document_errors import InventoryDocumentError
+from app.core.inventory_resolution import with_guidance
 from app.core.services.inventory_document_service import dump, normalized
 from app.core.services.inventory_freeze_service import lock_active_freeze, freeze_token
 from app.infrastructure.database.queries import inventory_documents as docs
@@ -28,6 +29,34 @@ class TransactionPool:
 class InventoryIdentityService:
     def __init__(self, documents):
         self.documents = documents
+
+    @staticmethod
+    def projected_loose(
+        identity, product_id, location_id, location_code, active_quantity, physical_quantity
+    ):
+        """Predict only recorded controlled actions; source SQL later verifies registry effect."""
+        physical_delta = Decimal(0)
+        valid = True
+        containers = {c["container_id"]: c for c in identity["current"]["containers"]}
+        for action in identity["plan"]["actions"]:
+            if action.get("product_id") != product_id:
+                continue
+            if action["kind"] == "kiz_transfer":
+                direction = (action["to_location_code"] == location_code) - (
+                    action["from_location_code"] == location_code
+                )
+                active_quantity += direction * len(action["kiz_codes"])
+                physical_delta += direction * Decimal(len(action["kiz_codes"]))
+            elif action["kind"] in ("fill", "extract"):
+                holder = containers[action["container_id"]]
+                if holder["effective_location_id"] != location_id:
+                    continue
+                direction = 1 if action["kind"] == "extract" else -1
+                active_quantity += direction * len(action["kiz_codes"])
+                physical_delta += direction * Decimal(action["quantity"])
+            physical_after = physical_quantity + physical_delta
+            valid = valid and 0 <= active_quantity <= physical_after <= Decimal("99999999.99")
+        return active_quantity, physical_delta, valid
 
     async def config(self, conn, document_id):
         if not await conn.fetchval(
@@ -214,7 +243,9 @@ class InventoryIdentityService:
             )
         }
         for code in sorted(expected.keys() - scan_kiz.keys()):
-            conflicts.append(conflict("missing_kiz", code=code))
+            conflicts.append(
+                conflict("missing_kiz", code=code, container_id=expected[code]["container_id"])
+            )
         for code, scan in scan_kiz.items():
             row = known.get(code)
             if not row:
@@ -305,20 +336,38 @@ class InventoryIdentityService:
                                 to_location_code=locations[scan["location_id"]],
                             )
                         )
-                for pid in sorted(set(quantities) | set(actual)):
+                valid_scanned = {
+                    k
+                    for k, s in scan_kiz.items()
+                    if s["holder_qr"] == qr
+                    and s["location_id"] == scan["location_id"]
+                    and k in expected
+                    and known[k]["lifecycle_status"] == "active"
+                    and known[k]["closed_at"] is None
+                }
+                scanned_products = {known[k]["product_id"] for k in valid_scanned}
+                for pid in sorted(set(quantities) | set(actual) | scanned_products):
                     delta = actual.get(pid, Decimal(0)) - quantities.get(pid, Decimal(0))
                     before = {
                         k
                         for k, r in expected.items()
                         if r["container_id"] == c["container_id"] and r["product_id"] == pid
                     }
-                    after = {
-                        k
-                        for k, s in scan_kiz.items()
-                        if s["holder_qr"] == qr and known.get(k, {}).get("product_id") == pid
-                    }
+                    after = {k for k in valid_scanned if known[k]["product_id"] == pid}
                     incoming = after - before
                     outgoing = before - after
+                    if actual.get(pid, Decimal(0)) < len(after):
+                        conflicts.append(
+                            conflict(
+                                "container_actual_less_than_identified",
+                                qr=qr,
+                                product_id=pid,
+                                actual_quantity=str(actual.get(pid, Decimal(0))),
+                                identified_quantity=len(after),
+                                requires_recount=True,
+                            )
+                        )
+                        continue
                     if delta == 0 and (incoming or outgoing):
                         conflicts.append(
                             conflict("identity_exchange_requires_resolution", qr=qr, product_id=pid)
@@ -339,6 +388,18 @@ class InventoryIdentityService:
                         or abs(delta) < len(codes)
                     ):
                         conflicts.append(conflict("container_count_identity_mismatch", qr=qr))
+                        continue
+                    if delta < 0 and -delta - len(codes) > quantities.get(pid, Decimal(0)) - len(
+                        before
+                    ):
+                        conflicts.append(
+                            conflict(
+                                "insufficient_container_unidentified_capacity",
+                                qr=qr,
+                                product_id=pid,
+                                requires_recount=True,
+                            )
+                        )
                         continue
                     for code in codes:
                         k = known.get(code)
@@ -450,21 +511,23 @@ class InventoryIdentityService:
             r["batch_number"] is not None or r["container_code"] == "" for r in evidence["stocks"]
         ):
             conflicts.append(conflict("batch_or_empty_key_requires_resolution"))
-        return normalized(
-            dict(
-                conflicts=conflicts,
-                actions=actions,
-                unidentified_changes=[
-                    dict(product_id=p, location_id=location_id, quantity=str(q))
-                    for (p, location_id), q in sorted(unid_changes.items())
-                ],
-                resolution=[
-                    "Return document to counting if submitted",
-                    "Release freeze explicitly before external controlled resolution",
-                    "Resolve identity/lifecycle/holder with existing controlled WMS operations, restore freeze and repeat all final counts",
-                ]
-                if conflicts
-                else [],
+        return with_guidance(
+            normalized(
+                dict(
+                    conflicts=conflicts,
+                    actions=actions,
+                    unidentified_changes=[
+                        dict(product_id=p, location_id=location_id, quantity=str(q))
+                        for (p, location_id), q in sorted(unid_changes.items())
+                    ],
+                    resolution=[
+                        "Return document to counting if submitted",
+                        "Release freeze explicitly before external controlled resolution",
+                        "Resolve identity/lifecycle/holder with existing controlled WMS operations, restore freeze and repeat all final counts",
+                    ]
+                    if conflicts
+                    else [],
+                )
             )
         )
 
@@ -482,10 +545,7 @@ class InventoryIdentityService:
                 or (freeze and freeze["state"] != "frozen")
             ):
                 plan["conflicts"].append(conflict("state_changed_during_identity_count"))
-            if plan["conflicts"] and not plan["resolution"]:
-                plan["resolution"] = [
-                    "Restore a confirmed freeze window and repeat the identity count; preserve this attempt as evidence"
-                ]
+            plan = with_guidance(plan)
             await conn.execute(
                 """UPDATE wms.inventory_identity_counts SET status='completed',completed_at=clock_timestamp(),
                 end_evidence=$2::jsonb,result=$3::jsonb WHERE count_id=$1""",
@@ -540,7 +600,18 @@ class InventoryIdentityService:
             blockers.append("identity_count_incomplete")
             plan = dict(conflicts=[], actions=[], unidentified_changes=[])
         else:
-            plan = decode(row["result"])
+            recorded = decode(row["result"])
+            plan = await self.plan(
+                conn,
+                document,
+                current,
+                [dict(r) for r in await conn.fetch(sql.SCANS, row["count_id"])],
+                config,
+            )
+            plan["conflicts"] = list(
+                {dump(c): c for c in recorded["conflicts"] + plan["conflicts"]}.values()
+            )
+            plan = with_guidance(plan)
             if decode(row["freeze_token"]) != freeze_token(freeze):
                 blockers.append("identity_count_not_in_current_freeze_epoch")
             if dump(decode(row["end_evidence"])) != dump(current):
@@ -568,6 +639,8 @@ class InventoryIdentityService:
                     data = dict(row)
                     for key in ("start_evidence", "end_evidence", "result", "freeze_token"):
                         data[key] = decode(data[key])
+                    if data["result"] is not None:
+                        data["result"] = with_guidance(data["result"])
                     data["scans"] = [
                         dict(r, contents=decode(r["contents"]))
                         for r in await conn.fetch(sql.SCANS, row["count_id"])

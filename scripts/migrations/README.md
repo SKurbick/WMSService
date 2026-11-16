@@ -344,3 +344,26 @@ Production apply агентом не выполнялся. [B3 runbook](../../do
 holder authorization, deferred final integrity и container-aware KIZ inventory guard.
 Она не создаёт movements и не изменяет business stock. Production apply выполняет владелец
 БД. [C1 runbook](../../docs/flows/container_stage3c_phase_c1.md).
+
+## Stage 2B acceptance forward upgrade — 13.11.2026
+
+После `20261105_add_inventory_identity_counts.sql` применить отдельно
+`20261113_fix_inventory_identity_application.sql`. Не повторять ранее установленные SQL
+и не изменять ledger вручную. Владелец сначала проверяет поддержанные определения и
+утверждает полный roster writer/inventory; отпечатки и условия —
+[контракт Stage 2B](../../docs/flows/inventory_stage2b.md#закрытие-замечаний-приёмки--13112026).
+
+Порядок: backup/DDL preflight → проверка fingerprint/атрибутов → явный roster → scoped
+privileges → forward upgrade → READ ONLY identity privilege preflight с grant mode off →
+новый API → staging rehearsal. Неизвестное определение требует отдельного upgrade,
+универсального переписывания функции нет. На время DDL учитывать короткие object locks;
+не увеличивать timeout ради установки. Production автоматически не изменяется.
+
+Forward SQL по умолчанию только проверяет права. Если согласован scoped grant mode,
+владелец явно устанавливает `wms.inventory_grant_runtime_privileges=on` и roster в своей
+deployment-сессии. Дополнительное право inventory profile: EXECUTE ON FUNCTION
+`wms.inventory_identity_loose_effect(bigint,varchar,bigint)`; schema-wide grants не нужны.
+После установки выполнить `20261105_inventory_identity_privileges_preflight.sql` в READ ONLY
+с тем же roster и grants off. Неверный/пустой roster или недостаток прав откатывает весь
+forward upgrade. До включения apply проверить non-owner workflow и все совместимые FBS
+workers. Схема и flags production в рамках разработки не изменяются.

@@ -21,8 +21,8 @@ commit нет. Существующие MODULE/FREEZE/APPLY flags по умол�
   effective ancestor location, без суммирования дочерних contents; nested/неоднозначные
   projections блокируют physical apply. Включение nesting требует отдельного развития
   controlled container contract, не скрытого удаления CHECK.
-- ФБС-зона, большие/full physical pilots, batches, NULL/empty aliases и mixed quantity
-  correction одного SKU с active КИЗ остаются ограниченными. Stage 1 full/preliminary
+- ФБС-зона, большие/full physical pilots, batches, NULL/empty aliases остаются ограниченными. Exact unidentified loose correction
+  рядом с контейнером/active КИЗ разрешена только по проверенному identity plan после forward upgrade. Stage 1 full/preliminary
   workflow сохраняется; нельзя включать global auto-apply ради поддержки нового scan API.
 
 ## HTTP workflow
@@ -68,7 +68,7 @@ GET identities имеет limit/offset по attempts; каждый attempt во�
 | Flat QR найден в другом адресе | ContainerMoveService | Contents и каждый active КИЗ подтверждены, статус допускает move, тот же склад |
 | Flat container содержит больше единиц, loose соответственно меньше | ContainerFillService | Тот же адрес, open/empty, точный SKU, достаточно eligible loose, explicit новые contained КИЗ |
 | Flat container содержит меньше единиц, loose соответственно больше | ContainerExtractService | Тот же адрес, допустимый статус, missing contained КИЗ фактически просканированы в loose |
-| Неразмеченная quantity отдельного SKU расходится | Прежний strict inventory-source adjust | Unambiguous component, нет active КИЗ/конкурирующей identity allocation в корректируемом scope |
+| Неразмеченная quantity отдельного SKU расходится | Прежний strict inventory-source adjust | Exact NULL batch/container component; final unidentified count, подтверждённый identity plan и live active capacity |
 | Все собственные количества/holders совпали | Application без движения | Полные актуальные final counts всех видов учёта |
 
 Fill/extract перераспределяют имеющиеся единицы, не создают товар. Выполняется проверка
@@ -107,9 +107,10 @@ unidentified actual каждой строки. Ошибка последней q
 deferred error или commit failure откатывают также operation headers/items, КИЗ/contents,
 registry, application links, history и снятие freeze.
 
-Inventory projection `update_inventory_from_movement()` и строгий Stage 2A adjustment
-helper не изменяются. Из shared DB paths меняется только admission function: старая ветка
-сохраняется, добавлен ограниченный identity-action допуск. Миграция проверяет точное body
+Inventory projection `update_inventory_from_movement()` не изменяется. Forward upgrade
+от 13 ноября расширяет только source-specific strict helper для проверенного identity application.
+Исходная Stage 2B миграция также расширяет admission function: старая ветка сохраняется,
+добавлен ограниченный identity-action допуск. Миграция проверяет точное body
 md5 и атрибуты поддержанного Stage 2A определения; при drift — полный rollback.
 
 ФБС продолжает прежний pipeline и atomic invalidation. Его context не получает inventory
@@ -121,7 +122,7 @@ identity bypass. Все новые actions держат те же fences: ФБС
 ## Ручное разрешение
 
 Missing КИЗ/QR, неизвестный code/QR, terminal lifecycle, SKU вне filters, неподтверждённый
-holder, mixed quantity adjustment, batch/empty key и неконтролируемый projection drift
+holder, неоднозначное распределение identities, batch/empty key и неконтролируемый projection drift
 блокируют весь apply. GET identities сохраняет причины и рекомендуемые шаги.
 
 Ответственный возвращает submitted документ на count, явно release freeze, устанавливает
@@ -172,3 +173,38 @@ Stage 1/2A migrations и актуальной КИЗ/container/registry базы
 freeze, новой совместимой версией явно release всех fences, лишь затем MODULE=false и
 rollback API. Не удалять movements/registry/history и не откатывать DB после первых
 физических применений как способ отмены бизнес-операций.
+
+## Закрытие замечаний приёмки — 13.11.2026
+
+После исходной Stage 2B миграции применяется отдельный forward upgrade
+`20261113_fix_inventory_identity_application.sql`. Исторические миграции не переигрываются.
+Проверяются точные prosrc MD5: strict helper `c1a3bb9aca83408abfefda390cfc0a79`,
+identity privileges `af2fdec77d36700f6a658263a7fc9e8c`, а также язык, invoker, void return,
+volatility/parallel и отсутствие proconfig. Несовместимость означает полный отказ P7604.
+Повторный запуск установленного forward upgrade не поддерживается.
+
+Exact loose adjust изменяет только NULL batch/container row. Его physical target равен
+фактическому unidentified количеству плюс оставшиеся active loose КИЗ. До adjust текущий
+physical quantity должен равняться исходному evidence плюс реальным зарегистрированным
+эффектам controlled actions текущей application. Подмена inventory_id допустима только
+при доказанном controlled движении этого exact component. Проверяются eligible расход,
+точное итоговое количество и сохранение содержимого/holders. Preview учитывает порядок
+transfer/fill/extract и промежуточную capacity, включая numeric(10,2); container move сам
+по себе не меняет loose. Без forward capability ненулевая identity-корректировка блокируется
+уже preview (`inventory_identity_correction_upgrade_required`). Legacy adjust сохраняется.
+
+Container total не может быть меньше числа уникальных корректных active КИЗ того SKU,
+просканированных в этом QR/адресе. Дубли не увеличивают число, wrong holder/SKU не создаёт
+capacity. Конфликт обнаруживается на complete и повторно на preview/ready/apply, в том
+числе для завершённых старой версией попыток; история не переписывается.
+
+Privilege roster обязателен: missing, пустой массив, malformed JSON, несуществующая роль и
+неверный профиль отклоняются P7605. Default check-only не выдаёт grants. Inventory role
+дополнительно требует EXECUTE `wms.inventory_identity_loose_effect(bigint,varchar,bigint)`;
+он invoker, без SECURITY DEFINER. Остальные права описаны выше и проверяются прежним
+`20261105_inventory_identity_privileges_preflight.sql` с явным roster.
+
+Complete result и GET attempts предоставляют `operator_guidance`; application-preview
+добавляет `identity_plan` с теми же инструкциями. Это инструкции, а не разрешение обойти
+API или признак успешной корректировки. Missing QR, terminal КИЗ и неразрешимый holder
+помечаются `manual_escalation_required`. [Матрица действий оператора](inventory_stage2b_operator_resolution.md).

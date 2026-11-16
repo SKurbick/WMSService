@@ -12,8 +12,10 @@
 - Active loose КИЗ между frozen адресами исправляется explicit controlled transfer;
   flat QR — controlled move; распределение container/loose в одном адресе — fill/extract
   с доказанным source capacity и соответствующим финальным count.
-- Missing/unknown/terminal КИЗ, unknown/missing QR, batch/holder ambiguity и quantity
-  adjustment mixed active SKU блокируют весь apply, не подменяются обычным adjust.
+- Missing/unknown/terminal КИЗ, unknown/missing QR, batch/holder ambiguity блокируют весь apply, не подменяются обычным adjust.
+- Exact unidentified loose component допускает quantity correction рядом с корректным container
+  stock и active loose КИЗ только после проверки identity plan, controlled effects и live capacity.
+  Actual контейнера не меньше числа уникальных корректных active сканов его SKU.
 - Registered без holder не имеет физического адреса. Регистрация/активация/удаление по
   одному inventory scan автоматически не выполняются. Ручное решение — стандартными
   controlled операциями после release, затем новый freeze/count или закрытие без применения.

@@ -39,6 +39,14 @@ async def identity_env(physical_env):  # noqa: F811
             await c.execute(
                 (ROOT / "scripts/migrations/20261105_add_inventory_identity_counts.sql").read_text()
             )
+        if not await c.fetchval(
+            "SELECT to_regprocedure('wms.inventory_identity_loose_effect(bigint,character varying,bigint)') IS NOT NULL"
+        ):
+            await c.execute(
+                (
+                    ROOT / "scripts/migrations/20261113_fix_inventory_identity_application.sql"
+                ).read_text()
+            )
         await c.execute(
             "INSERT INTO wms.kiz(kiz_code,product_id,location_id,lifecycle_status,created_by) VALUES('IDENTITY-A','inv-a',$1,'active','test')",
             env["zone"],

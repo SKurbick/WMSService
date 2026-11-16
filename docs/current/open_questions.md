@@ -8,9 +8,11 @@
 - Вложенность запрещена текущим chk_container_flat. Если она понадобится физически, нужен
   отдельный совместимый container contract, guards для ancestor scopes и controlled subtree
   operations. Снимать CHECK в модуле инвентаризации без этого нельзя.
-- Для quantity adjustment одного SKU с active КИЗ и для межконтейнерного обмена identities
-  без изменения quantity требуется отдельная доказанная allocation operation. Сейчас это
-  явные blockers; общее quantity adjust не используется вместо КИЗ lifecycle.
+- Exact unidentified loose correction рядом с active КИЗ/container stock закрыта forward
+  upgrade от 13 ноября. Межконтейнерный обмен identities без изменения quantity и
+  неоднозначный holder остаются blockers; quantity adjust не заменяет lifecycle.
+- Missing QR и terminal КИЗ без штатного domain-решения требуют ручной эскалации; закрытие
+  без применения сохраняет неразрешённое расхождение. UI должен отображать этот результат.
 - Delayed FBS physical boundary, batch allocation и масштабирование остаются отдельным
   техническим долгом. Stage 2B не выдаёт timestamp за время физического изъятия.
 

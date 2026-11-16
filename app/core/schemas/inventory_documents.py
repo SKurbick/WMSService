@@ -257,6 +257,7 @@ class ApplicationPreparationResponse(BaseModel):
     blockers: list[str]
     lines: list[dict[str, Any]]
     components: list[ApplicationComponentResponse]
+    identity_plan: dict[str, Any] | None = None
 
 
 class ApplicationResultResponse(BaseModel):

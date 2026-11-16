@@ -42,6 +42,12 @@ class InventoryApplicationService:
         identity = await InventoryIdentityService(self.documents).observation(
             conn, document, freeze
         )
+        exact_loose_ready = bool(
+            identity
+            and await conn.fetchval(
+                "SELECT to_regprocedure('wms.inventory_identity_loose_effect(bigint,character varying,bigint)') IS NOT NULL"
+            )
+        )
         if identity:
             current["identity"] = identity
         baseline = EvidenceIndex(decode(freeze["baseline"]) or current)
@@ -102,6 +108,8 @@ class InventoryApplicationService:
             before = baseline.pair(item["product_id"], item["location_id"])
             expected, conflicts = expected_and_conflicts(now)
             identity_change = Decimal(0)
+            projected_active = 0
+            controlled_quantity = Decimal(0)
             if identity:
                 conflicts = [
                     c
@@ -122,6 +130,29 @@ class InventoryApplicationService:
                     Decimal(0),
                 )
                 expected += identity_change
+                (
+                    projected_active,
+                    controlled_quantity,
+                    ordered_capacity_valid,
+                ) = InventoryIdentityService.projected_loose(
+                    identity,
+                    item["product_id"],
+                    item["location_id"],
+                    item["location_code"],
+                    sum(r["lifecycle_status"] == "active" for r in now["kiz"]),
+                    sum((Decimal(r["physical_quantity"]) for r in now["stocks"]), Decimal(0)),
+                )
+                projected_physical = (
+                    sum((Decimal(r["physical_quantity"]) for r in now["stocks"]), Decimal(0))
+                    + controlled_quantity
+                )
+                if (
+                    not ordered_capacity_valid
+                    or projected_active < 0
+                    or projected_physical < projected_active
+                    or projected_physical > Decimal("99999999.99")
+                ):
+                    conflicts.append("projected_loose_capacity_conflict")
             attempt = decode(item["attempt_evidence"]) or {}
             if item["attempt_status"] != "completed" or item["needs_recount"]:
                 conflicts.append("final_count_incomplete")
@@ -142,12 +173,11 @@ class InventoryApplicationService:
             if actual is not None and actual > Decimal("99999999.99"):
                 conflicts.append("physical_numeric_10_2_capacity_exceeded")
             delta = None if actual is None else actual - expected
-            if (
-                identity
-                and delta
-                and (identity_change or any(r["lifecycle_status"] == "active" for r in now["kiz"]))
-            ):
-                conflicts.append("mixed_identity_quantity_adjustment_requires_resolution")
+            target = None if actual is None else actual + (projected_active if identity else 0)
+            if target is not None and target > Decimal("99999999.99"):
+                conflicts.append("physical_numeric_10_2_capacity_exceeded")
+            if identity and delta and not exact_loose_ready:
+                conflicts.append("inventory_identity_correction_upgrade_required")
             stocks = now["stocks"]
             for number, stock in enumerate(
                 stocks
@@ -168,7 +198,7 @@ class InventoryApplicationService:
                         number=number,
                         stock=stock,
                         delta=delta if len(stocks) <= 1 and not conflicts else None,
-                        target=actual if len(stocks) <= 1 and not conflicts else None,
+                        target=target if len(stocks) <= 1 and not conflicts else None,
                     )
                 )
             blockers.update(conflicts)
@@ -181,6 +211,8 @@ class InventoryApplicationService:
                     frozen_expected_quantity=expected,
                     actual_quantity=actual,
                     adjustment_quantity=delta,
+                    physical_target_quantity=target,
+                    active_loose_quantity_after_actions=projected_active if identity else 0,
                     conflicts=sorted(set(conflicts)),
                     physical_boundary_basis="operator_attestation_and_database_freeze",
                 )

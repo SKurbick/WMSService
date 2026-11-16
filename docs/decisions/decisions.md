@@ -915,3 +915,14 @@ Ship movement и shipped event объединяются только по точ
   из runtime/database bundles; dependencies constraints и cached base image закреплены.
 - До ручного commit manifest не выдаёт base commit за commit тестируемого candidate.
   Подробности: docs/releases/inventory_stage2a_candidate_2026-11-03.md.
+
+## 2026-11-13 — закрытие приёмки Inventory Stage 2B
+
+- Только forward upgrade поддержанных fingerprint; исторические SQL не изменяются.
+- Exact unidentified correction учитывает реальные registry-linked controlled effects и live
+  active capacity, не меняет container contents/holders и семантику legacy adjust.
+- Container total сверяется с уникальными корректными active сканами на complete и при
+  повторной подготовке; завершённая история не редактируется.
+- Privilege roster не может быть пустым, default остаётся check-only.
+- Operator guidance различает ручное разрешение и escalation; close без применения не
+  объявляется исправлением. [Workflow](../flows/inventory_stage2b_operator_resolution.md).

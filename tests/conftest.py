@@ -183,6 +183,13 @@ def kiz_database_template():
                                 / "scripts/migrations/20261105_add_inventory_identity_counts.sql"
                             ).read_text()
                         )
+                        if os.getenv("KIZ_TEST_IDENTITY_FIXES_SCHEMA") == "1":
+                            await conn.execute(
+                                (
+                                    ROOT
+                                    / "scripts/migrations/20261113_fix_inventory_identity_application.sql"
+                                ).read_text()
+                            )
             finally:
                 await conn.close()
         finally:

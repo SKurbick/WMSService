@@ -845,7 +845,8 @@ class InventoryDocumentService:
 
     async def preparation_response(self, conn, row):
         result = dict(row)
-        result.pop("evidence")
+        evidence = decode(result.pop("evidence"))
+        result["identity_plan"] = evidence.get("identity", {}).get("plan")
         for name in ("blockers", "lines"):
             result[name] = decode(result[name])
         result["components"] = []
