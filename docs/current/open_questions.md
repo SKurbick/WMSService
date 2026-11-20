@@ -38,7 +38,7 @@ issue tracker не назначены.
 | FBS-05 | accepted-risk | FBS сейчас списывает агрегированный available остаток без batch/container dimensions. | Product + WMS owner | Текущий pipeline; расширение требует отдельного решения |
 | FBS-06 | answered | Legacy `movement_id` у failed FBS item не заполняется; частичный movement публикуется через task results. | Product + WMS owner | Решение 2026-09-29; `proposals/fbs_task_level_processing_spec.md`, раздел 10 |
 | FBS-07 | open | Какой retention нужен для `fbs_shipment_task_results` и требуется ли партиционирование таблицы при фактическом объеме СЗ? | Product + DB owner | `proposals/fbs_task_level_processing_spec.md`, разделы 17 и 18 |
-| FBS-08 | open | Какая авторитетная связь подтверждает соответствие `public.assembly_task` и `product_id`, чтобы отдельно классифицировать product mismatch? | Product + WMS owner | Task-level FBS сохраняет текущую legacy-проверку нового СЗ только по входной product group |
+| FBS-08 | accepted-risk | Один глобальный `task_id` всегда приходит с одним `product_id`; отдельная проверка несовпадения повторных отправок отложена. | Product + WMS owner | Явное решение пользователя 2026-11-16; остальные конфликты/проверки не откладываются |
 | TEST-01 | answered | Production `vector_db` нельзя использовать; нужен отдельный development/stage клон и выделенные fixtures. | QA + DB owner | Подтверждение владельца 2026-08-08; `runtime_concurrency_plan.md` |
 | TEST-02 | open | Добавить ли regression-тест полной/частичной распаковки после выбора модели CNT-01? | QA + WMS owner | Блокируется решением CNT-01 |
 | KIZ-01 | open | Какое поле фактически и стабильно присылает producer: `supply.order_guid` или `supply.supply_guid`? | Integration owner | KIZ import R1 raw inbox; подтвердить по stage-сообщениям до следующих фаз |
@@ -99,5 +99,15 @@ batch-aware KIZ, account/owner restrictions и KIZ-aware adjustment. C1 их н�
 - Нужен ли external FBS в этом production deployment? Очередь
   wms.fbs.external_write_off отсутствовала при пассивной проверке; профиль
   оставляет EXTERNAL_FBS_CONSUMER_ENABLED=false.
-- Подтвердить намеренное FBS_VALIDATE_ASSEMBLY_TASKS=false в production:
-  текущее значение сохранено, правило обработки в этой задаче не менялось.
+- Исторический вопрос FBS_VALIDATE_ASSEMBLY_TASKS=false закрыт реализацией
+  2026-11-16: параметр более не отключает учёт/идемпотентность `wms.fbs_tasks`.
+
+## Переключение на реестр СЗ WMS — 2026-11-16
+
+- Владелец БД должен подтвердить полноту восстановленной WMS history и выполнить
+  backfill при остановленных FBS writers до запуска новой версии. Один внешний
+  is_shipped без подтверждённого WMS movement не переносится как физическое списание.
+- Неоднозначные historical movements для одного СЗ требуют отдельного разбора:
+  скрипт останавливается, не исправляет inventory и не выбирает случайный movement.
+- Длительность хранения реестра требует решения владельца: удаление shipped task
+  снимает защиту от старых повторов. Реестр не должен удаляться вместе с историей.

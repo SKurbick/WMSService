@@ -28,7 +28,8 @@ Registered КИЗ не резервирует physical stock; active КИЗ со
 
 - Python, FastAPI.
 - `asyncpg` и PostgreSQL.
-- Схема БД `wms`, также используются таблицы `public.products`, `public.assembly_task`, `public.user_permissions`.
+- Схема БД `wms`, также используются таблицы `public.products`, `public.user_permissions`.
+- СЗ ФБС учитываются в `wms.fbs_tasks`; зависимость от `public.assembly_task` снята.
 - Подключение к БД через глобальный pool `asyncpg.create_pool`.
 - `search_path` для соединений: `wms,public`.
 - RabbitMQ consumer через `aio_pika`.

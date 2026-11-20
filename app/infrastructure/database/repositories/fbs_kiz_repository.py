@@ -35,7 +35,7 @@ class FbsKizRepository:
         await connection.fetch(
             """
             SELECT task_id
-            FROM public.assembly_task
+            FROM wms.fbs_tasks
             WHERE task_id = ANY($1::bigint[])
             ORDER BY task_id
             FOR UPDATE
@@ -70,7 +70,7 @@ class FbsKizRepository:
                 continue
 
             already_shipped = await connection.fetchval(
-                "SELECT is_shipped FROM public.assembly_task WHERE task_id = $1",
+                "SELECT is_shipped FROM wms.fbs_tasks WHERE task_id = $1",
                 task_id,
             )
             if already_shipped:

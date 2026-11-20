@@ -68,86 +68,60 @@ WHERE item_id = ANY($1::bigint[])
 FOR UPDATE
 """
 
-GET_SUCCESS_LINKED_ASSEMBLY_TASKS = """
-SELECT DISTINCT task.task_id
+REGISTER_ASSEMBLY_TASKS = """
+INSERT INTO wms.fbs_tasks (task_id, product_id, first_item_id)
+SELECT DISTINCT ON (task.task_id::bigint)
+       task.task_id::bigint, item.product_id, item.item_id
 FROM wms.fbs_shipment_items AS item
 CROSS JOIN LATERAL jsonb_array_elements_text(item.assembly_tasks) AS task(task_id)
-WHERE task.task_id = ANY($1::text[])
-  AND item.status = 'success'
-  AND item.movement_id IS NOT NULL
+WHERE item.item_id = ANY($1::bigint[])
+ORDER BY task.task_id::bigint, item.item_id
+ON CONFLICT (task_id) DO NOTHING
+"""
+
+GET_SUCCESS_LINKED_ASSEMBLY_TASKS = """
+SELECT task.task_id::text AS task_id
+FROM wms.fbs_tasks AS task
+JOIN wms.movements AS movement
+  ON movement.movement_id = task.movement_id
+ AND movement.created_at = task.movement_created_at
+ AND movement.movement_type = 'ship'
+WHERE task.task_id = ANY($1::bigint[]) AND task.is_shipped
 """
 
 LOCK_ASSEMBLY_TASKS = """
 SELECT task_id, is_shipped
-FROM public.assembly_task
+FROM wms.fbs_tasks
 WHERE task_id = ANY($1::bigint[])
 ORDER BY task_id
 FOR UPDATE
 """
 
 GET_CONFIRMED_TASK_LINKS = """
-WITH requested(task_id) AS (
-    SELECT unnest($1::text[])
-), legacy_candidates AS (
-    SELECT task.task_id,
-           item.item_id AS existing_success_item_id,
-           item.movement_id AS existing_movement_id,
-           min(movement.created_at) AS existing_movement_created_at,
-           NULL::bigint AS existing_movement_ref,
-           NULL::varchar AS source_kind,
-           movement.from_location_id AS source_location_id,
-           NULL::bigint AS source_container_id
-    FROM wms.fbs_shipment_items AS item
-    CROSS JOIN LATERAL jsonb_array_elements_text(item.assembly_tasks) AS task(task_id)
-    JOIN requested ON requested.task_id = task.task_id
-    JOIN wms.movements AS movement
-      ON movement.movement_id = item.movement_id
-     AND movement.product_id = item.product_id
-     AND movement.movement_type = 'ship'
-    WHERE item.status = 'success'
-      AND item.product_id = $2
-      AND item.movement_id IS NOT NULL
-      AND NOT EXISTS (
-          SELECT 1
-          FROM wms.fbs_shipment_task_results AS item_result
-          WHERE item_result.item_id = item.item_id
-      )
-    GROUP BY task.task_id, item.item_id, item.movement_id, movement.from_location_id
-    HAVING count(*) = 1
-), legacy_links AS (
-    SELECT DISTINCT ON (task.task_id)
-           task.*
-    FROM legacy_candidates AS task
-    ORDER BY task.task_id, task.existing_movement_created_at DESC,
-             task.existing_success_item_id DESC
-), task_links AS (
-    SELECT DISTINCT ON (result.task_id::text)
-           result.task_id::text AS task_id,
-           result.item_id AS existing_success_item_id,
-           result.movement_id AS existing_movement_id,
-           result.movement_created_at AS existing_movement_created_at,
-           result.movement_ref AS existing_movement_ref,
-           result.source_kind,
-           result.source_location_id,
-           result.source_container_id
-    FROM wms.fbs_shipment_task_results AS result
-    JOIN requested ON requested.task_id = result.task_id::text
-    JOIN wms.movements AS movement
-      ON movement.movement_id = result.movement_id
-     AND movement.created_at = result.movement_created_at
-     AND movement.product_id = result.product_id
-     AND movement.movement_type = 'ship'
-    WHERE result.outcome = 'written_off'
-      AND result.product_id = $2
-    ORDER BY result.task_id::text, result.updated_at DESC
-)
-SELECT * FROM task_links
-UNION ALL
-SELECT legacy_links.*
-FROM legacy_links
-WHERE NOT EXISTS (
-    SELECT 1 FROM task_links WHERE task_links.task_id = legacy_links.task_id
-)
+SELECT task.task_id::text AS task_id,
+       task.shipped_item_id AS existing_success_item_id,
+       task.movement_id AS existing_movement_id,
+       task.movement_created_at AS existing_movement_created_at,
+       registry.movement_ref AS existing_movement_ref,
+       COALESCE(result.source_kind, 'legacy_fbs') AS source_kind,
+       movement.from_location_id AS source_location_id,
+       NULL::bigint AS source_container_id
+FROM wms.fbs_tasks AS task
+JOIN wms.movements AS movement
+  ON movement.movement_id = task.movement_id
+ AND movement.created_at = task.movement_created_at
+ AND movement.movement_type = 'ship'
+JOIN wms.movement_registry AS registry
+  ON registry.movement_id = task.movement_id
+ AND registry.movement_created_at = task.movement_created_at
+LEFT JOIN LATERAL (
+    SELECT r.source_kind FROM wms.fbs_shipment_task_results AS r
+    WHERE r.task_id = task.task_id AND r.outcome = 'written_off'
+      AND r.movement_id = task.movement_id
+      AND r.movement_created_at = task.movement_created_at
+    ORDER BY r.result_id LIMIT 1
+) AS result ON true
+WHERE task.task_id = ANY($1::bigint[]) AND task.is_shipped
 """
 
 GET_WRITTEN_TASK_OCCURRENCES = """
@@ -417,6 +391,7 @@ class FbsShipmentRepository:
                 item.get("shipment_date"),
             )
             item_ids.append(row["item_id"])
+        await self.register_assembly_tasks(conn, item_ids=item_ids)
         return item_ids
 
     async def update_item_status(
@@ -482,8 +457,14 @@ class FbsShipmentRepository:
     async def get_success_linked_assembly_tasks(
         self, conn: Connection, *, assembly_tasks: Sequence[str]
     ) -> set[str]:
-        rows = await conn.fetch(GET_SUCCESS_LINKED_ASSEMBLY_TASKS, list(assembly_tasks))
+        rows = await conn.fetch(
+            GET_SUCCESS_LINKED_ASSEMBLY_TASKS, sorted({int(task) for task in assembly_tasks})
+        )
         return {str(row["task_id"]) for row in rows}
+
+    async def register_assembly_tasks(self, conn: Connection, *, item_ids: Sequence[int]) -> None:
+        """Register tasks in canonical order inside the caller-owned transaction."""
+        await conn.execute(REGISTER_ASSEMBLY_TASKS, list(item_ids))
 
     async def lock_assembly_tasks(
         self, conn: Connection, *, assembly_tasks: Sequence[str]
@@ -501,8 +482,7 @@ class FbsShipmentRepository:
     ) -> dict[str, dict]:
         rows = await conn.fetch(
             GET_CONFIRMED_TASK_LINKS,
-            list({str(task_id) for task_id in assembly_tasks}),
-            product_id,
+            sorted({int(task_id) for task_id in assembly_tasks}),
         )
         return {str(row["task_id"]): dict(row) for row in rows}
 
@@ -513,17 +493,24 @@ class FbsShipmentRepository:
         return {(row["item_id"], row["occurrence_index"]): dict(row) for row in rows}
 
     async def mark_assembly_tasks_shipped(
-        self, conn: Connection, *, assembly_tasks: Sequence[str]
+        self, conn: Connection, *, results: Sequence[dict]
     ) -> set[str]:
-        task_ids = sorted({int(task_id) for task_id in assembly_tasks})
+        """Confirm locked tasks with exact movement identities in the same transaction."""
         rows = await conn.fetch(
             """
-            UPDATE public.assembly_task
-            SET is_shipped = TRUE
-            WHERE task_id = ANY($1::bigint[]) AND is_shipped = FALSE
-            RETURNING task_id
+            UPDATE wms.fbs_tasks AS task
+            SET is_shipped = TRUE, movement_id = effect.movement_id,
+                movement_created_at = effect.movement_created_at,
+                shipped_at = now(), shipped_item_id = effect.item_id
+            FROM unnest($1::bigint[], $2::bigint[], $3::timestamptz[], $4::integer[])
+                AS effect(task_id, movement_id, movement_created_at, item_id)
+            WHERE task.task_id = effect.task_id AND NOT task.is_shipped
+            RETURNING task.task_id
             """,
-            task_ids,
+            [int(result["task_id"]) for result in results],
+            [result["movement_id"] for result in results],
+            [result["movement_created_at"] for result in results],
+            [result["item_id"] for result in results],
         )
         return {str(row["task_id"]) for row in rows}
 

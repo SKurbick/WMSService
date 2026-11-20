@@ -38,6 +38,14 @@ class WriteOffAccordingToFBS(ShipmentOfGoodsUpdate):
 
     @model_validator(mode="after")
     def validate_task_contract(self):
+        # Validate before persisting items/registry: PostgreSQL uses bigint task IDs.
+        for task_id in self.assembly_tasks:
+            try:
+                numeric_id = int(task_id)
+            except ValueError as exc:
+                raise ValueError("assembly_tasks содержит нечисловые значения") from exc
+            if not -(2**63) <= numeric_id < 2**63:
+                raise ValueError("assembly_tasks содержит значение вне диапазона bigint")
         if self.quantity != len(self.assembly_tasks):
             raise ValueError(
                 f"quantity ({self.quantity}) должно быть равно "

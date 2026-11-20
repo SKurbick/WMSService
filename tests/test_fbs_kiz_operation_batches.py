@@ -61,7 +61,7 @@ async def test_batch_key_is_stable_but_distinguishes_new_tasks():
 
 
 @pytest.mark.asyncio
-async def test_partial_pipeline_retry_preserves_prior_effects(monkeypatch):
+async def test_pipeline_registers_unseen_tasks_and_retry_preserves_effects(monkeypatch):
     monkeypatch.setattr(settings, "FBS_VALIDATE_ASSEMBLY_TASKS", True)
     monkeypatch.setattr(settings, "FBS_TASK_PROCESSING_MODE", "task_level")
     conn = OperationConnection()
@@ -115,20 +115,19 @@ async def test_partial_pipeline_retry_preserves_prior_effects(monkeypatch):
     assert [r["outcome"] for r in shipments.saved_results] == [
         "written_off",
         "written_off",
-        "not_found",
-        "not_found",
+        "written_off",
+        "written_off",
     ]
     original_movement = shipments.saved_results[0]["movement_id"]
-    shipments.states.update({"12": False, "13": False})
     await process()
-    assert len(conn.operations) == 2
-    assert [m["quantity"] for m in kiz.movements] == [2, 2]
+    assert len(conn.operations) == 1
+    assert [m["quantity"] for m in kiz.movements] == [4]
     assert shipments.saved_results[0]["movement_id"] == original_movement
     assert all(r["outcome"] == "written_off" for r in shipments.saved_results)
     assert shipments.item_updates[100]["status"] == "success"
     await process()
-    assert len(conn.operations) == 2
-    assert [m["quantity"] for m in kiz.movements] == [2, 2]
+    assert len(conn.operations) == 1
+    assert [m["quantity"] for m in kiz.movements] == [4]
     assert len(kiz.shipped) == 4
 
 

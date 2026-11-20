@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     EXTERNAL_FBS_CONSUMER_ENABLED: bool = False
     RESERVATION_CONSUMER_ENABLED: bool = True
     KIZ_IMPORT_CONSUMER_ENABLED: bool = False
+    # Deprecated compatibility setting; WMS task idempotency is always enforced.
     FBS_VALIDATE_ASSEMBLY_TASKS: bool = True
     # legacy keeps the previous all-or-nothing behavior. task_level skips
     # confirmed duplicates and writes off only newly claimed assembly tasks.

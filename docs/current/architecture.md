@@ -102,7 +102,11 @@ Reservation consumer использует `passive=True`, поэтому ожи�
 
 Два consumer adapter (`start_consumer`, `start_external_fbs_consumer`) передают одинаковый payload в общий FBS processing flow. Источник задается consumer-ом и хранится на shipment.
 
-Транзакция одной product group теперь включает `assembly_task.is_shipped`, movement, inventory trigger и атомарный update всех связанных items в `success` с одним `movement_id`. Пересчет общего shipment status остается отдельным запросом после обработки групп.
+СЗ регистрируются в `wms.fbs_tasks` при сохранении items. Транзакция одной product
+group включает блокировку реестра, movement, inventory trigger, подтверждение
+`fbs_tasks.is_shipped` с точной movement identity и update результатов/items.
+Критический пересчёт shipment выполняется внутри product-group транзакции;
+после групп сохраняется совместимый повторный пересчёт.
 
 
 ## Kit operations pipeline (2026-07-07)
@@ -169,7 +173,7 @@ link. Operation завершается saved response JSON в той же transa
 весь batch. Existing movement DB guard продолжает защищать active KIZ.
 ## FBS KIZ Stage 1
 
-Граница идемпотентности — `assembly_task`, а не RabbitMQ message. Durable intent
+Граница идемпотентности — `wms.fbs_tasks.task_id`, а не RabbitMQ message. Durable intent
 СЗ↔КИЗ хранится в `wms.fbs_kiz_bindings`; повторные delivery создают новый
 per-occurrence result, но не новый physical effect. Product transaction блокирует
 СЗ, bindings, KIZ и source inventory в каноническом порядке. Источники группируются

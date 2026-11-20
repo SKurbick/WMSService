@@ -28,7 +28,10 @@ from app.core.services.fbs_kiz_shipment_service import FbsKizShipmentService
 from app.infrastructure.database.repositories.fbs_kiz_repository import FbsKizRepository
 from app.infrastructure.database.repositories.movement_repository import MovementRepository
 from app.infrastructure.database.repositories.location_repository import LocationRepository
-from app.infrastructure.database.repositories.fbs_shipment_repository import FbsShipmentRepository
+from app.infrastructure.database.repositories.fbs_shipment_repository import (
+    FbsShipmentRepository,
+    LOCK_ASSEMBLY_TASKS,
+)
 from app.shared.config import settings
 
 logger = logging.getLogger(__name__)
@@ -37,19 +40,7 @@ logger = logging.getLogger(__name__)
 _RETRY_BASE_MINUTES = 5
 _RETRY_MAX_MINUTES = 30
 
-VALIDATE_ASSEMBLY_TASKS = """
-SELECT task_id, is_shipped
-FROM public.assembly_task
-WHERE task_id = ANY($1::bigint[])
-FOR UPDATE
-"""
-
-MARK_ASSEMBLY_TASKS_SHIPPED = """
-UPDATE public.assembly_task
-SET is_shipped = TRUE
-WHERE task_id = ANY($1::bigint[]) AND is_shipped = FALSE
-RETURNING task_id
-"""
+VALIDATE_ASSEMBLY_TASKS = LOCK_ASSEMBLY_TASKS
 
 
 class AssemblyTaskValidationError(Exception):
@@ -84,10 +75,8 @@ async def validate_assembly_tasks(
     conn: Connection,
 ) -> None:
     """
-    Проверяет сборочные задания и помечает их как отгруженные.
-
-    Выполняется внутри транзакции вместе с основной операцией списания.
-    При откате транзакции is_shipped возвращается в false — атомарность гарантирована.
+    Блокирует зарегистрированные WMS задания и проверяет возможность списания.
+    Подтверждение с movement identity сохраняется после создания движения.
     Бросает AssemblyTaskValidationError если:
     - часть task_id не существует в БД
     - часть task_id уже имеет is_shipped = TRUE
@@ -115,14 +104,6 @@ async def validate_assembly_tasks(
         raise AssemblyTasksAlreadyProcessedError(
             f"Задания уже отгружены: {sorted(already_shipped)}"
         )
-
-    updated_rows = await conn.fetch(MARK_ASSEMBLY_TASKS_SHIPPED, task_ids)
-    updated_ids = {row["task_id"] for row in updated_rows}
-    if updated_ids != set(task_ids):
-        raise AssemblyTasksAlreadyProcessedError(
-            f"Не удалось захватить все сборочные задания: expected={sorted(task_ids)}, updated={sorted(updated_ids)}"
-        )
-    logger.info(f"Сборочные задания помечены как отгруженные: {sorted(task_ids)}")
 
 
 async def _process_shipment_group_legacy(
@@ -163,26 +144,21 @@ async def _process_shipment_group_legacy(
             f"FBS items product group принадлежат разным shipments: {sorted(shipment_ids)}"
         )
 
-    if settings.FBS_VALIDATE_ASSEMBLY_TASKS:
-        try:
-            await validate_assembly_tasks(all_assembly_tasks, conn)
-        except AssemblyTasksAlreadyProcessedError as exc:
-            linked_tasks = await shipment_repo.get_success_linked_assembly_tasks(
-                conn, assembly_tasks=all_assembly_tasks
-            )
-            expected_tasks = {str(task_id) for task_id in all_assembly_tasks}
-            if not expected_tasks.issubset(linked_tasks):
-                missing_links = sorted(expected_tasks - linked_tasks)
-                raise InconsistentFbsShipmentError(
-                    "Обнаружено неконсистентное FBS-списание: сборочные задания "
-                    f"уже отгружены, но отсутствует success item с movement_id: {missing_links}"
-                ) from exc
-            raise
-    else:
-        logger.warning(
-            "Проверка assembly_tasks отключена настройкой "
-            "FBS_VALIDATE_ASSEMBLY_TASKS=false; public.assembly_task не используется"
+    await shipment_repo.register_assembly_tasks(conn, item_ids=item_ids)
+    try:
+        await validate_assembly_tasks(all_assembly_tasks, conn)
+    except AssemblyTasksAlreadyProcessedError as exc:
+        linked_tasks = await shipment_repo.get_success_linked_assembly_tasks(
+            conn, assembly_tasks=all_assembly_tasks
         )
+        expected_tasks = {str(int(task_id)) for task_id in all_assembly_tasks}
+        if not expected_tasks.issubset(linked_tasks):
+            missing_links = sorted(expected_tasks - linked_tasks)
+            raise InconsistentFbsShipmentError(
+                "Обнаружено неконсистентное FBS-списание: сборочные задания "
+                f"уже отгружены, но подтверждено не всё списание группы: {missing_links}"
+            ) from exc
+        raise
 
     movement = MovementCreate(
         movement_type=MovementType.SHIP,
@@ -194,6 +170,25 @@ async def _process_shipment_group_legacy(
     )
     created = await movement_service.create_movement_in_transaction(conn, [movement])
     movement_id = created[0].movement_id
+    task_items = {
+        task_id: row["item_id"]
+        for row in locked_items
+        for task_id in normalize_stored_assembly_tasks(row["assembly_tasks"])
+    }
+    claimed = await shipment_repo.mark_assembly_tasks_shipped(
+        conn,
+        results=[
+            {
+                "task_id": task_id,
+                "movement_id": movement_id,
+                "movement_created_at": created[0].created_at,
+                "item_id": task_items[str(int(task_id))],
+            }
+            for task_id in all_assembly_tasks
+        ],
+    )
+    if claimed != {str(int(task_id)) for task_id in all_assembly_tasks}:
+        raise AssemblyTasksAlreadyProcessedError("Не удалось подтвердить все СЗ группы")
     updated_item_ids = set(
         await shipment_repo.mark_items_success_in_transaction(
             conn, item_ids=item_ids, movement_id=movement_id, retry_count=retry_count
@@ -215,8 +210,7 @@ def normalize_stored_assembly_tasks(value) -> list[str]:
         raise ValueError("assembly_tasks должен быть JSON-массивом")
     result = []
     for task_id in value:
-        int(task_id)
-        result.append(str(task_id))
+        result.append(str(int(task_id)))
     return result
 
 
@@ -253,6 +247,9 @@ async def _classify_task_occurrences(
             )
             all_tasks.append(task_id)
 
+    await shipment_repo.register_assembly_tasks(
+        conn, item_ids=[row["item_id"] for row in locked_items]
+    )
     states = await shipment_repo.lock_assembly_tasks(conn, assembly_tasks=all_tasks)
     confirmed_links = await shipment_repo.get_confirmed_task_links(
         conn, assembly_tasks=all_tasks, product_id=product_id
@@ -299,7 +296,9 @@ async def _classify_task_occurrences(
 
         owners[task_id] = result
         if task_id not in states:
-            result.update(outcome="not_found", reason="СЗ не найдено в public.assembly_task")
+            result.update(
+                outcome="inconsistent", reason="СЗ отсутствует в реестре WMS после регистрации"
+            )
         elif not states[task_id]:
             result.update(outcome="new", reason="Новое СЗ подготовлено к списанию")
             new_tasks.append(task_id)
@@ -517,7 +516,15 @@ async def _process_shipment_group_task_level(
             )
 
     claimed = (
-        await shipment_repo.mark_assembly_tasks_shipped(conn, assembly_tasks=new_tasks)
+        await shipment_repo.mark_assembly_tasks_shipped(
+            conn,
+            results=[
+                result
+                for result in results
+                if result["outcome"] == "written_off"
+                and not result["details"].get("preserved_from_previous_attempt")
+            ],
+        )
         if new_tasks
         else set()
     )
@@ -571,7 +578,7 @@ async def _process_shipment_group(
     binding_errors: Optional[dict[str, FbsKizProcessingError]] = None,
     has_payload_kiz_bindings: bool = False,
 ) -> Optional[int]:
-    if settings.FBS_TASK_PROCESSING_MODE == "task_level" and settings.FBS_VALIDATE_ASSEMBLY_TASKS:
+    if settings.FBS_TASK_PROCESSING_MODE == "task_level":
         return await _process_shipment_group_task_level(
             conn,
             product_id=product_id,

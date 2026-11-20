@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +15,6 @@ from app.core.exceptions import (
 )
 from app.shared.config import settings
 from app.handlers.write_off_fbs_handler import (
-    MARK_ASSEMBLY_TASKS_SHIPPED,
     _process_shipment_group,
     validate_assembly_tasks,
 )
@@ -24,6 +24,7 @@ from app.infrastructure.database.repositories import fbs_shipment_repository as 
 @pytest.fixture(autouse=True)
 def enable_assembly_task_validation(monkeypatch):
     monkeypatch.setattr(settings, "FBS_VALIDATE_ASSEMBLY_TASKS", True)
+    monkeypatch.setattr(settings, "FBS_TASK_PROCESSING_MODE", "legacy")
 
 
 class AssemblyTaskConnection:
@@ -33,8 +34,6 @@ class AssemblyTaskConnection:
 
     async def fetch(self, query, task_ids):
         self.fetch_calls += 1
-        if query == MARK_ASSEMBLY_TASKS_SHIPPED:
-            return [{"task_id": task_id} for task_id in self.updated_ids]
         return [{"task_id": task_id, "is_shipped": False} for task_id in task_ids]
 
 
@@ -44,7 +43,7 @@ class FakeMovementService:
 
     async def create_movement_in_transaction(self, conn, movements):
         self.calls += 1
-        return [SimpleNamespace(movement_id=501)]
+        return [SimpleNamespace(movement_id=501, created_at=datetime.now(timezone.utc))]
 
 
 class FakeShipmentRepository:
@@ -55,12 +54,24 @@ class FakeShipmentRepository:
 
     async def lock_items_for_processing(self, conn, *, item_ids):
         return [
-            {"item_id": item_id, "shipment_id": 77, "status": "new", "movement_id": None}
+            {
+                "item_id": item_id,
+                "shipment_id": 77,
+                "status": "new",
+                "movement_id": None,
+                "assembly_tasks": ["10", "11"],
+            }
             for item_id in item_ids
         ]
 
     async def get_success_linked_assembly_tasks(self, conn, *, assembly_tasks):
         return self.linked_tasks
+
+    async def register_assembly_tasks(self, conn, *, item_ids):
+        pass
+
+    async def mark_assembly_tasks_shipped(self, conn, *, results):
+        return {str(task) for task in conn.updated_ids}
 
     async def mark_items_success_in_transaction(self, conn, **kwargs):
         return self.updated_item_ids
@@ -70,20 +81,14 @@ class FakeShipmentRepository:
 
 
 @pytest.mark.asyncio
-async def test_claims_all_assembly_tasks_before_movement():
+async def test_locks_all_registered_tasks_before_movement():
     await validate_assembly_tasks(["10", "11"], AssemblyTaskConnection([10, 11]))
 
 
 @pytest.mark.asyncio
-async def test_partial_assembly_task_claim_blocks_movement():
-    with pytest.raises(AssemblyTasksAlreadyProcessedError):
-        await validate_assembly_tasks(["10", "11"], AssemblyTaskConnection([10]))
-
-
-@pytest.mark.asyncio
-async def test_partial_claim_does_not_create_movement():
+async def test_partial_confirmation_raises_for_transaction_rollback():
     movement_service = FakeMovementService()
-    with pytest.raises(InconsistentFbsShipmentError):
+    with pytest.raises(AssemblyTasksAlreadyProcessedError):
         await _process_shipment_group(
             conn=AssemblyTaskConnection([10]),
             product_id="SKU-1",
@@ -94,7 +99,7 @@ async def test_partial_claim_does_not_create_movement():
             shipment_repo=FakeShipmentRepository([100], linked_tasks=["10"]),
             item_ids=[100],
         )
-    assert movement_service.calls == 0
+    assert movement_service.calls == 1
 
 
 @pytest.mark.asyncio
@@ -117,16 +122,16 @@ async def test_successful_group_marks_all_items_with_created_movement():
 
 
 @pytest.mark.asyncio
-async def test_disabled_assembly_task_validation_skips_public_assembly_task(monkeypatch):
+async def test_old_disable_flag_cannot_bypass_registry_validation(monkeypatch):
     monkeypatch.setattr(settings, "FBS_VALIDATE_ASSEMBLY_TASKS", False)
-    conn = AssemblyTaskConnection([])
+    conn = AssemblyTaskConnection([10, 11])
     movement_service = FakeMovementService()
 
     movement_id = await _process_shipment_group(
         conn=conn,
         product_id="SKU-1",
         total_quantity=2,
-        all_assembly_tasks=["missing-10", "missing-11"],
+        all_assembly_tasks=["10", "11"],
         author="test",
         movement_service=movement_service,
         shipment_repo=FakeShipmentRepository([100, 101]),
@@ -135,7 +140,7 @@ async def test_disabled_assembly_task_validation_skips_public_assembly_task(monk
 
     assert movement_id == 501
     assert movement_service.calls == 1
-    assert conn.fetch_calls == 0
+    assert conn.fetch_calls == 1
 
 
 @pytest.mark.asyncio
@@ -161,8 +166,6 @@ async def test_missing_item_update_raises_and_forces_group_transaction_rollback(
 
 class AlreadyShippedConnection(AssemblyTaskConnection):
     async def fetch(self, query, task_ids):
-        if query == MARK_ASSEMBLY_TASKS_SHIPPED:
-            return []
         return [{"task_id": int(task_id), "is_shipped": True} for task_id in task_ids]
 
 
@@ -209,8 +212,11 @@ def test_source_sql_and_atomic_item_update_contract():
     assert "error_message = NULL" in repository.MARK_ITEMS_SUCCESS
     assert "next_retry_at = NULL" in repository.MARK_ITEMS_SUCCESS
     assert "FOR UPDATE" in repository.LOCK_ITEMS_FOR_PROCESSING
-    assert "status = 'success'" in repository.GET_SUCCESS_LINKED_ASSEMBLY_TASKS
-    assert "movement_id IS NOT NULL" in repository.GET_SUCCESS_LINKED_ASSEMBLY_TASKS
+    assert "task.is_shipped" in repository.GET_SUCCESS_LINKED_ASSEMBLY_TASKS
+    assert (
+        "movement.created_at = task.movement_created_at"
+        in repository.GET_SUCCESS_LINKED_ASSEMBLY_TASKS
+    )
 
 
 def test_fbs_consumers_are_thin_adapters_for_distinct_sources():
@@ -341,7 +347,6 @@ def _valid_fbs_raw_item(product_id="SKU-1"):
     }
 
 
-
 def test_retry_raw_message_parser_accepts_list_of_dicts():
     raw = [_valid_fbs_raw_item()]
 
@@ -374,7 +379,6 @@ def test_retry_raw_message_parser_rejects_invalid_string():
 def test_retry_raw_message_parser_rejects_array_of_strings():
     with pytest.raises(ValueError, match="raw_message elements must be objects"):
         endpoint._parse_retry_raw_message(json.dumps(["not-object"]))
-
 
 
 class FakeEndpointAcquire:
@@ -411,7 +415,6 @@ class FakeRetryShipmentRepository:
 
     async def update_shipment_error(self, conn, shipment_id, error_message):
         self.errors.append((shipment_id, error_message))
-
 
 
 @pytest.mark.asyncio
@@ -464,7 +467,6 @@ async def test_single_retry_parse_error_does_not_call_handle(monkeypatch):
     assert "raw_message elements must be objects" in result.error
     assert repo.errors == [(23023, result.error)]
     assert calls == []
-
 
 
 class FakeMassRetryShipmentRepository:
@@ -671,7 +673,9 @@ async def test_item_retry_normalizes_tasks_and_processes_only_requested_item(
 
 
 @pytest.mark.asyncio
-async def test_item_retry_invalid_assembly_tasks_does_not_call_process_and_marks_failed(monkeypatch):
+async def test_item_retry_invalid_assembly_tasks_does_not_call_process_and_marks_failed(
+    monkeypatch,
+):
     repo = FakeItemRetryRepository('["5292292386", "abc"]')
     calls = []
 

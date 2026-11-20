@@ -144,7 +144,9 @@ active на существующей россыпи, receipt import создаё
   отмечает СЗ отгруженными, связывает все items с movement и пересчитывает shipment status.
 - При `FBS_TASK_PROCESSING_MODE=task_level` подтверждённые и внутривходные дубли
   не увеличивают movement quantity и не блокируют новые СЗ. `inconsistent` и
-  `not_found` не списываются автоматически, но также не блокируют новые СЗ группы.
+  исторический `not_found` не списываются автоматически, но также не блокируют новые СЗ группы.
+  Новые задания теперь регистрируются из входящих данных в `wms.fbs_tasks`;
+  отсутствие во внешней таблице больше не создаёт `not_found`.
 - Task-level movement quantity равно числу уникальных новых СЗ. Результат каждого
   вхождения хранится в `wms.fbs_shipment_task_results`; физическим источником истины
   остаётся `wms.movements`.
@@ -174,17 +176,34 @@ active на существующей россыпи, receipt import создаё
 - `GET /api/inventory/location/{location_id}/availability` считает physical quantity внутри subtree локации через `wms.locations.path <@ parent.path`, а reserved quantity берет глобально по `product_id`.
 - Для location availability: `free_qty = physical_qty_in_location_subtree - reserved_qty_global`, `shortage_qty = GREATEST(reserved_qty_global - physical_qty_in_location_subtree, 0)`.
 
-## External FBS write-off
+## Учёт сборочных заданий ФБС — 2026-11-16
 
-- Standard и external-detected FBS используют одну бизнес-логику и одну FBS location.
+- Основной поток — `wms.fbs.write_off`; внешняя очередь больше не обслуживается.
+  Её существующий adapter не удалён, но не входит в текущий deployment scope.
 - `fbs_shipments.source` задается consumer-ом, а не определяется из payload.
-- Movement создается только если атомарно захвачены все уникальные assembly tasks группы через `UPDATE ... RETURNING`. Дубли assembly tasks запрещены.
-- `assembly_task.is_shipped`, movement, inventory trigger и success/movement_id всех items группы атомарны.
+- Глобальный ключ СЗ — числовой `task_id`, без разделения по кабинетам/источникам.
+- До сохранения items проверяется числовой формат task_id и диапазон PostgreSQL bigint.
+- Все СЗ валидированных позиций регистрируются в `wms.fbs_tasks` одной транзакцией
+  с сохранением items; повтор не заменяет первоначальные product/first_item.
+  Синтаксически корректные, но невалидные payload сохраняются только как raw shipment.
+- В legacy режиме перед movement блокируются все СЗ группы, проверяется отсутствие
+  списания. Дубли assembly tasks внутри группы запрещены. В task-level сохраняется
+  прежний учёт повторов отдельных вхождений и списание только новых уникальных СЗ.
+- `fbs_tasks.is_shipped`, точная пара movement identity, inventory trigger и
+  success/movement_id items группы атомарны. Получение СЗ не означает списание.
 - Повторное списание уже отгруженной assembly task запрещено.
-- Already-shipped является обычным дублем только при наличии `success` item с
-  `movement_id` для всех СЗ группы; отсутствие такой связи считается явной
-  неконсистентностью и не запускает новое списание.
-- Если `settings.FBS_VALIDATE_ASSEMBLY_TASKS = False`, FBS flow не читает и не обновляет `public.assembly_task`; это тестовый режим для контуров без таблицы/данных СЗ. Pydantic-контракт payload сохраняется: `assembly_tasks` обязательны и `quantity == len(assembly_tasks)`.
+- Подтверждённое списание проверяется по реестру и существующему `ship` movement
+  с точными `(movement_id, movement_created_at)`. Неоднозначные состояния остаются
+  ошибками; автоматического исправления истории нет.
+- `public.assembly_task` больше не читается и не изменяется, включая КИЗ-проверки,
+  HTTP ingestion и retry. Старый `FBS_VALIDATE_ASSEMBLY_TASKS` принимается для
+  совместимости окружения, но не отключает реестр и защиту от дублей.
+- Привязка нового КИЗ к уже списанному СЗ запрещена; остальные КИЗ-конфликты сохранены.
+- Согласовано предположение: один `task_id` всегда приходит с одним `product_id`.
+  Отдельной проверки product mismatch нет; только эта проверка отложена в техдолг.
+- Перед запуском нового кода обязательны schema migration и перенос подтверждённых
+  списаний из истории WMS. Перенос выполняется последним этапом при остановленных
+  FBS writers; сам по себе не меняет inventory, movements или старые результаты.
 
 ## Kit operations MVP
 

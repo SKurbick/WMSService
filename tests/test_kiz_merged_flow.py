@@ -48,10 +48,6 @@ async def merged_scope(kiz_pool, monkeypatch):
             "INSERT INTO wms.receipt_items(guid,product_id,quantity) "
             "VALUES ('MERGE-RECEIPT','testwild',3)"
         )
-        await connection.execute(
-            "INSERT INTO public.assembly_task(task_id,vendor_code,date) "
-            "SELECT task_id,'testwild',CURRENT_DATE FROM generate_series(1,3) AS task_id"
-        )
     monkeypatch.setattr(settings, "KIZ_IMPORT_RECEIPT_LOCATION_CODE", locations[0]["location_code"])
     monkeypatch.setattr(settings, "FBS_LOCATION_CODE", locations[0]["location_code"])
     monkeypatch.setattr(settings, "FBS_TASK_PROCESSING_MODE", "task_level")
@@ -395,7 +391,7 @@ async def test_receipt_activation_transfer_multisource_fbs_and_history(kiz_pool,
         ]
         assert len({row["movement_ref"] for row in results}) == 2
         assert (
-            await connection.fetchval("SELECT count(*) FROM public.assembly_task WHERE is_shipped")
+            await connection.fetchval("SELECT count(*) FROM wms.fbs_tasks WHERE is_shipped")
             == 3
         )
         assert await connection.fetchval("SELECT count(*) FROM wms.movements") == 4
@@ -470,7 +466,7 @@ async def test_multisource_shortage_rolls_back_kiz_and_physical_effects(kiz_pool
         assert await connection.fetchval("SELECT count(*) FROM wms.movements") == 3
         assert await connection.fetchval("SELECT sum(quantity) FROM wms.inventory") == 3
         assert (
-            await connection.fetchval("SELECT count(*) FROM public.assembly_task WHERE is_shipped")
+            await connection.fetchval("SELECT count(*) FROM wms.fbs_tasks WHERE is_shipped")
             == 0
         )
         assert (

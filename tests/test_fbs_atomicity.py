@@ -5,16 +5,17 @@ import pytest
 
 from app.core.exceptions import FbsShipmentItemsUpdateError
 from app.handlers.write_off_fbs_handler import (
-    MARK_ASSEMBLY_TASKS_SHIPPED,
     VALIDATE_ASSEMBLY_TASKS,
     _process_shipment_group,
 )
 from app.shared.config import settings
+from datetime import datetime, timezone
 
 
 @pytest.fixture(autouse=True)
 def enable_assembly_task_validation(monkeypatch):
     monkeypatch.setattr(settings, "FBS_VALIDATE_ASSEMBLY_TASKS", True)
+    monkeypatch.setattr(settings, "FBS_TASK_PROCESSING_MODE", "legacy")
 
 
 class StatefulTransaction:
@@ -54,13 +55,6 @@ class StatefulConnection:
                 for task_id in task_ids
                 if task_id in self.state["assembly"]
             ]
-        if query == MARK_ASSEMBLY_TASKS_SHIPPED:
-            updated = []
-            for task_id in task_ids:
-                if not self.state["assembly"][task_id]:
-                    self.state["assembly"][task_id] = True
-                    updated.append({"task_id": task_id})
-            return updated
         raise AssertionError(f"Unexpected query: {query}")
 
 
@@ -72,13 +66,11 @@ class StatefulMovementService:
     async def create_movement_in_transaction(self, conn, movements):
         movement = movements[0]
         movement_id = 501
-        self.state["movements"].append(
-            {"movement_id": movement_id, "quantity": movement.quantity}
-        )
+        self.state["movements"].append({"movement_id": movement_id, "quantity": movement.quantity})
         self.state["inventory"] -= movement.quantity
         if self.fail_after_insert:
             raise RuntimeError("fault after movement insert")
-        return [SimpleNamespace(movement_id=movement_id)]
+        return [SimpleNamespace(movement_id=movement_id, created_at=datetime.now(timezone.utc))]
 
 
 class StatefulShipmentRepository:
@@ -88,9 +80,21 @@ class StatefulShipmentRepository:
 
     async def lock_items_for_processing(self, conn, *, item_ids):
         return [
-            {"item_id": item_id, **self.state["items"][item_id]}
+            {
+                "item_id": item_id,
+                "assembly_tasks": ["10", "11", "12"],
+                **self.state["items"][item_id],
+            }
             for item_id in item_ids
         ]
+
+    async def register_assembly_tasks(self, conn, *, item_ids):
+        pass
+
+    async def mark_assembly_tasks_shipped(self, conn, *, results):
+        for result in results:
+            self.state["assembly"][int(result["task_id"])] = True
+        return {result["task_id"] for result in results}
 
     async def get_success_linked_assembly_tasks(self, conn, *, assembly_tasks):
         return set()
@@ -101,9 +105,7 @@ class StatefulShipmentRepository:
         if self.fail_item_update:
             raise RuntimeError("fault before item success update")
         for item_id in item_ids:
-            self.state["items"][item_id].update(
-                status="success", movement_id=movement_id
-            )
+            self.state["items"][item_id].update(status="success", movement_id=movement_id)
         return list(item_ids)
 
     async def update_shipment_status(self, conn, shipment_id):

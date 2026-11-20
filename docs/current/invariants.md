@@ -75,8 +75,11 @@
 - `fbs_shipments.source` принимает только `standard`, `external_detected` и `http_api`.
 - Успешно обработанный FBS item обязан иметь `movement_id`.
 - Все items одной успешно обработанной product group получают один `movement_id`.
-- `assembly_task.is_shipped` и movement атомарны; повторное списание assembly task запрещено.
-- Movement, inventory trigger, `assembly_task.is_shipped`, item `success/movement_id` и
+- `wms.fbs_tasks.task_id` глобально уникален; регистрация не означает списания.
+- `fbs_tasks.is_shipped` и movement атомарны; повторное списание СЗ запрещено.
+- Реестр подтверждает списание только с movement identity, shipped_item и shipped_at;
+  composite FK ссылается на `wms.movement_registry`, pending запись не имеет этих полей.
+- Movement, inventory trigger, `fbs_tasks.is_shipped`, item `success/movement_id` и
   пересчёт родительского shipment выполняются одной product-group транзакцией.
 - FBS ship movement с `user_name IN ('FBS-service', 'FBS 2.0')` не должен оставаться без
   связи через `fbs_shipment_items.movement_id`.

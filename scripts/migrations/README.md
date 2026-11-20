@@ -6,6 +6,31 @@ Alembic и автоматический migration runner в проекте от�
 
 ## Найденные файлы
 
+### Реестр СЗ ФБС WMS — 16.11.2026
+
+После movement registry, FBS task-level и FBS KIZ Stage 1 migrations применить
+`20261116_add_fbs_task_registry.sql`. Это additive schema, без изменения старых
+данных и без доступа к public.assembly_task. До запуска нового кода:
+
+1. Остановить все FBS writers: consumer, HTTP ingestion/manual retry и retry workers.
+2. Применить schema migration на stage, затем целевом окружении.
+3. Последним этапом выполнить `../maintenance/20261116_backfill_fbs_task_registry.sql`
+   с `psql -v ON_ERROR_STOP=1`. Скрипт транзакционный и повторяемый, не меняет
+   movements/inventory/старые items/results. Восстанавливает и partial physical effects.
+4. При ошибке не запускать writers: отсутствующие или неоднозначные движения
+   требуют ручной проверки. Если соединение сохранено после ошибки — ROLLBACK.
+5. Проверить counts переноса и полноту восстановленной истории WMS, развернуть
+   новую версию на всех writers и возобновить обработку. Нельзя смешивать старых
+   writers, использующих public.assembly_task/bypass, с новыми writers реестра.
+
+`FBS_VALIDATE_ASSEMBLY_TASKS` теперь deprecated: false больше не отключает реестр.
+Существующий `FBS_TASK_PROCESSING_MODE` продолжает выбирать legacy/task-level,
+но ранее при false task-level принудительно обходился; теперь применяется заданный
+режим. Проверить это значение при выкладке. External consumer остаётся выключенным.
+Runtime role нужны SELECT/INSERT/UPDATE новой таблицы. Автоматического down нет:
+при откате кода остановить writers, сохранить реестр и отдельно согласовать учёт
+новых списаний в старом контуре. Просто вернуть старый код небезопасно.
+
 ### Коррекции товара КИЗа — 23.10.2026
 
 После organization, FBS Stage 1 и prefix migrations применить

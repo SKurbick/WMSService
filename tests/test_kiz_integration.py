@@ -299,11 +299,9 @@ async def test_existing_operation_flows(client, kiz_pool, stock, kiz_service, ki
 @pytest.mark.parametrize("quantity", [6, 8])
 async def test_fbs_http_group_atomicity(client, kiz_pool, stock, kiz_service, monkeypatch, quantity):
     from app.shared.config import settings
+    monkeypatch.setattr(settings, "FBS_TASK_PROCESSING_MODE", "legacy")
     monkeypatch.setattr(settings, "FBS_LOCATION_CODE", stock["location_code"])
     monkeypatch.setattr(settings, "FBS_VALIDATE_ASSEMBLY_TASKS", True)
-    async with kiz_pool.acquire() as c:
-        await c.execute("""INSERT INTO public.assembly_task(task_id,vendor_code,date)
-            SELECT n, 'sku', CURRENT_DATE FROM generate_series(1,8) n""")
     await identify(kiz_service, stock)
     response = await client.post("/api/fbs-shipments", json=[dict(
         product_id="sku", quantity=quantity, assembly_tasks=[str(n) for n in range(1, quantity+1)],
@@ -316,7 +314,7 @@ async def test_fbs_http_group_atomicity(client, kiz_pool, stock, kiz_service, mo
         if quantity == 8:
             assert item["error_message"].startswith("KIZ_CONFLICT:")
             assert item["next_retry_at"] is None
-        assert await c.fetchval("SELECT count(*) FROM public.assembly_task WHERE is_shipped") == (
+        assert await c.fetchval("SELECT count(*) FROM wms.fbs_tasks WHERE is_shipped") == (
             quantity if quantity == 6 else 0
         )
         assert await c.fetchval("SELECT count(*) FROM wms.movements") == (2 if quantity == 6 else 1)
@@ -484,13 +482,12 @@ async def test_recalculate_preserves_unrelated_and_removes_obsolete(kiz_pool, st
 
 async def test_fbs_serialization_retry_is_bounded(client, kiz_pool, stock, monkeypatch):
     from app.shared.config import settings
+    monkeypatch.setattr(settings, "FBS_TASK_PROCESSING_MODE", "legacy")
     from app.retry_worker import process_pending_retries
     monkeypatch.setattr(settings, "FBS_LOCATION_CODE", stock["location_code"])
     monkeypatch.setattr(settings, "FBS_VALIDATE_ASSEMBLY_TASKS", True)
     async with kiz_pool.acquire() as c:
-        await c.execute("""INSERT INTO public.assembly_task(task_id,vendor_code,date)
-            VALUES (1,'sku',CURRENT_DATE);
-            CREATE FUNCTION wms.test_serialization_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+        await c.execute("""CREATE FUNCTION wms.test_serialization_failure() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN RAISE EXCEPTION USING ERRCODE='40001', MESSAGE='injected concurrency conflict'; END;
             $$;
             CREATE TRIGGER test_serialization_failure BEFORE INSERT ON wms.movements
@@ -513,7 +510,7 @@ async def test_fbs_serialization_retry_is_bounded(client, kiz_pool, stock, monke
         row = await c.fetchrow("SELECT * FROM wms.fbs_shipment_items")
         assert row["status"] == "retry_exhausted"
         assert row["retry_count"] == 1 and row["next_retry_at"] is None
-        assert not await c.fetchval("SELECT is_shipped FROM public.assembly_task")
+        assert not await c.fetchval("SELECT is_shipped FROM wms.fbs_tasks")
         assert await c.fetchval("SELECT count(*) FROM wms.movements") == 1
 
 
@@ -574,11 +571,9 @@ async def test_inventory_lock_serializes_identity_and_spend(
 
 async def test_manual_fbs_retry_kiz_conflict_and_recovery(client, kiz_pool, stock, kiz_service, monkeypatch):
     from app.shared.config import settings
+    monkeypatch.setattr(settings, "FBS_TASK_PROCESSING_MODE", "legacy")
     monkeypatch.setattr(settings, "FBS_LOCATION_CODE", stock["location_code"])
     monkeypatch.setattr(settings, "FBS_VALIDATE_ASSEMBLY_TASKS", True)
-    async with kiz_pool.acquire() as c:
-        await c.execute("""INSERT INTO public.assembly_task(task_id,vendor_code,date)
-            SELECT n,'sku',CURRENT_DATE FROM generate_series(1,7) n""")
     await identify(kiz_service, stock)
     response = await client.post("/api/fbs-shipments", json=[dict(
         product_id="sku", quantity=7, assembly_tasks=[str(n) for n in range(1,8)],
@@ -593,7 +588,7 @@ async def test_manual_fbs_retry_kiz_conflict_and_recovery(client, kiz_pool, stoc
         row = await c.fetchrow("SELECT * FROM wms.fbs_shipment_items WHERE item_id=$1", item_id)
         assert row["status"] == "failed" and row["next_retry_at"] is None
         assert row["retry_count"] == 1
-        assert await c.fetchval("SELECT count(*) FROM public.assembly_task WHERE is_shipped") == 0
+        assert await c.fetchval("SELECT count(*) FROM wms.fbs_tasks WHERE is_shipped") == 0
         assert await c.fetchval("SELECT count(*) FROM wms.movements") == 1
     await kiz_service.terminate(
         "initial-0", "error", KizTerminalRequest(author="t", reason="wrong identity")

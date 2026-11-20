@@ -71,6 +71,12 @@ class TaskLevelRepository:
     async def lock_assembly_tasks(self, conn, *, assembly_tasks):
         return {task: self.states[task] for task in set(assembly_tasks) if task in self.states}
 
+    async def register_assembly_tasks(self, conn, *, item_ids):
+        for row in self.items:
+            if row["item_id"] in item_ids:
+                for task in row["assembly_tasks"]:
+                    self.states.setdefault(task, False)
+
     async def get_confirmed_task_links(self, conn, *, assembly_tasks, product_id):
         if "11" not in assembly_tasks:
             return {}
@@ -85,10 +91,10 @@ class TaskLevelRepository:
     async def get_written_task_occurrences(self, conn, *, item_ids):
         return {}
 
-    async def mark_assembly_tasks_shipped(self, conn, *, assembly_tasks):
-        for task in assembly_tasks:
-            self.states[task] = True
-        return set(assembly_tasks)
+    async def mark_assembly_tasks_shipped(self, conn, *, results):
+        for result in results:
+            self.states[result["task_id"]] = True
+        return {result["task_id"] for result in results}
 
     async def upsert_task_results(self, conn, *, results):
         self.saved_results = [dict(result) for result in results]
@@ -118,9 +124,10 @@ async def test_mixed_group_writes_only_unique_new_tasks_and_keeps_anomalies():
     )
 
     assert movement_id == 901
-    assert movement_service.quantities == [2]
+    assert movement_service.quantities == [3]
     assert {r["task_id"] for r in repo.saved_results if r["outcome"] == "written_off"} == {
         "10",
+        "13",
         "14",
     }
     assert (
@@ -130,7 +137,7 @@ async def test_mixed_group_writes_only_unique_new_tasks_and_keeps_anomalies():
         == "duplicate_in_payload"
     )
     assert next(r for r in repo.saved_results if r["task_id"] == "12")["outcome"] == "inconsistent"
-    assert next(r for r in repo.saved_results if r["task_id"] == "13")["outcome"] == "not_found"
+    assert next(r for r in repo.saved_results if r["task_id"] == "13")["outcome"] == "written_off"
     assert repo.item_updates[100]["status"] == "success"
     assert repo.item_updates[100]["task_resolution_status"] == "completed_with_duplicates"
     assert repo.item_updates[101]["status"] == "failed"
@@ -155,6 +162,7 @@ async def test_stock_failure_records_only_new_tasks_as_pending_retry():
 
     assert {r["task_id"] for r in repo.saved_results if r["outcome"] == "pending_retry"} == {
         "10",
+        "13",
         "14",
     }
     assert (
@@ -334,7 +342,4 @@ def test_task_results_route_is_read_only_and_registered():
 
 def test_confirmed_duplicate_requires_real_unambiguous_movement():
     assert "JOIN wms.movements AS movement" in repository.GET_CONFIRMED_TASK_LINKS
-    assert "HAVING count(*) = 1" in repository.GET_CONFIRMED_TASK_LINKS
-    assert "movement.created_at = result.movement_created_at" in (
-        repository.GET_CONFIRMED_TASK_LINKS
-    )
+    assert "movement.created_at = task.movement_created_at" in (repository.GET_CONFIRMED_TASK_LINKS)

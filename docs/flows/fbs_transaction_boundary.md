@@ -2,34 +2,46 @@
 
 Статус: `CURRENT`.
 
-Дата актуализации: 2026-08-07.
+Дата актуализации: 2026-11-16.
+
+## Приём СЗ
+
+После сохранения raw shipment и валидации сохраняются items и выполняется
+ordered INSERT в `wms.fbs_tasks` с ON CONFLICT(task_id) DO NOTHING. Привязки КИЗ
+сохраняются после регистрации СЗ в той же транзакции. Реестр pending не содержит
+подтверждения движения. В public.assembly_task обращений нет.
 
 ## Текущая граница product group
 
 ```text
 BEGIN
   -> SELECT fbs_shipment_items ... FOR UPDATE
-  -> SELECT assembly_task ... FOR UPDATE
+  -> зарегистрировать отсутствующие wms.fbs_tasks для legacy retry
+  -> SELECT wms.fbs_tasks ... ORDER BY task_id FOR UPDATE
   -> validate unique assembly tasks
-  -> UPDATE public.assembly_task SET is_shipped = TRUE ... RETURNING task_id
-  -> проверить, что захвачены все ожидаемые task_id
   -> create movement через переданный conn
   -> AFTER INSERT inventory trigger
+  -> UPDATE wms.fbs_tasks SET is_shipped = TRUE,
+       movement_id/movement_created_at/shipped_item_id/shipped_at ... RETURNING task_id
+  -> проверить подтверждение всех ожидаемых новых task_id
   -> UPDATE всех связанных fbs_shipment_items в success с одним movement_id RETURNING item_id
   -> проверить, что обновлены все ожидаемые item_id
   -> пересчитать статус родительского fbs_shipment
 COMMIT
 ```
 
-Любая ошибка movement, inventory trigger или неполного item update откатывает `is_shipped`, movement, inventory и item success. Основной handler, retry worker и manual item retry используют `_process_shipment_group`.
+Любая ошибка movement, inventory trigger или неполного item update откатывает
+подтверждение реестра, movement, inventory и item success. Полученные СЗ, сохранённые
+до попытки, остаются pending. Основной handler, retry worker и manual item retry
+используют `_process_shipment_group`. В task-level дополнительно сохраняются
+per-occurrence results и могут создаваться несколько КИЗ movements по источникам.
 
 Проверка location внутри `MovementService.create_movement_in_transaction` использует тот же `conn`; отдельного connection/commit между шагами нет.
 
-Если assembly task уже отгружена, обработчик проверяет наличие `success` FBS item с
-непустым `movement_id` для всех СЗ группы. Полностью подтверждённое состояние считается
-обычным дублем. Если хотя бы одна СЗ не подтверждена, выбрасывается
-`InconsistentFbsShipmentError`; новый movement не создаётся и production recovery
-автоматически не выполняется.
+Если СЗ уже списано, подтверждение проверяется по реестру и точной паре существующего
+ship movement. Legacy сохраняет отказ для дубля всей группы; task-level пропускает
+подтверждённые дубли и списывает только новые СЗ. Неконсистентность не исправляется
+автоматически. FBS_VALIDATE_ASSEMBLY_TASKS не отключает этот протокол.
 
 ## После commit
 
@@ -39,7 +51,8 @@ COMMIT
 
 ## Основные точки кода
 
-- atomic claim: `app/handlers/write_off_fbs_handler.py`, `validate_assembly_tasks`;
+- registry receive/lock/confirm: `app/infrastructure/database/repositories/fbs_shipment_repository.py`;
+- legacy validation: `app/handlers/write_off_fbs_handler.py`, `validate_assembly_tasks`;
 - общая product group: `app/handlers/write_off_fbs_handler.py`, `_process_shipment_group`;
 - atomic items update: `app/infrastructure/database/repositories/fbs_shipment_repository.py`, `mark_items_success_in_transaction`;
 - primary flow: `handle_write_off_fbs`;
