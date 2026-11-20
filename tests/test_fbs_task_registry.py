@@ -276,3 +276,53 @@ async def test_backfill_stops_on_ambiguous_physical_history(registry_scope, monk
         await conn.execute("ROLLBACK")
         assert await conn.fetchval("SELECT count(*) FROM wms.fbs_tasks") == 0
         assert await quantity(conn, location) == 8
+
+
+@pytest.mark.parametrize("mode", ["legacy", "task_level"])
+async def test_backfill_skips_testwild_effects_and_pending_tasks(registry_scope, monkeypatch, mode):
+    pool, location = registry_scope
+    monkeypatch.setattr(settings, "FBS_TASK_PROCESSING_MODE", mode)
+    async with pool.acquire() as conn:
+        await conn.execute("INSERT INTO public.products(id,name) VALUES ('testwild','Тест вилд')")
+        await conn.execute(
+            "INSERT INTO wms.movements(movement_type,product_id,to_location_id,quantity) "
+            "VALUES ('receive','testwild',$1,5)",
+            location["location_id"],
+        )
+    test_item = item([10001, 10002]).model_copy(update={"product_id": "testwild"})
+    for _ in range(2):
+        await handle_write_off_fbs([test_item], pool)
+        async with pool.acquire() as conn:
+            # Reproduce confirmed historical duplicate physical effects.
+            assert await conn.fetchval("SELECT count(*) FROM wms.fbs_tasks WHERE is_shipped") == 2
+            await conn.execute("TRUNCATE wms.fbs_tasks")
+    pending = item([10003, 10004]).model_copy(update={"product_id": "testwild"})
+    await handle_write_off_fbs([pending], pool)
+    await handle_write_off_fbs([item([1])], pool)
+    async with pool.acquire() as conn:
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM wms.fbs_tasks WHERE product_id='testwild' AND NOT is_shipped"
+            )
+            == 2
+        )
+        await conn.execute("TRUNCATE wms.fbs_tasks")
+        movements_before = await conn.fetch(
+            "SELECT * FROM wms.movements ORDER BY created_at,movement_id"
+        )
+        inventory_before = await conn.fetch("SELECT * FROM wms.inventory ORDER BY inventory_id")
+        await conn.execute(BACKFILL)
+        tasks = await conn.fetch("SELECT task_id,product_id,is_shipped FROM wms.fbs_tasks")
+        assert [dict(row) for row in tasks] == [
+            {"task_id": 1, "product_id": "registry-sku", "is_shipped": True}
+        ]
+        await conn.execute(BACKFILL)
+        assert await conn.fetch("SELECT task_id,product_id,is_shipped FROM wms.fbs_tasks") == tasks
+        assert (
+            await conn.fetch("SELECT * FROM wms.movements ORDER BY created_at,movement_id")
+            == movements_before
+        )
+        assert (
+            await conn.fetch("SELECT * FROM wms.inventory ORDER BY inventory_id")
+            == inventory_before
+        )

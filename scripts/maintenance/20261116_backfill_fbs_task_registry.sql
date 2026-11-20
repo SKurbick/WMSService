@@ -1,6 +1,7 @@
 -- Run LAST, with every FBS writer/retry worker stopped, before new code starts.
 -- Uses confirmed WMS history only; never reads/writes public.assembly_task.
 -- Ambiguous physical effects abort the whole transaction for manual review.
+-- Confirmed test product testwild is excluded from both effects and registration.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 LOCK TABLE wms.fbs_shipments, wms.fbs_shipment_items,
@@ -12,6 +13,7 @@ SELECT result.task_id, result.product_id, result.item_id,
        result.movement_id, result.movement_created_at
 FROM wms.fbs_shipment_task_results AS result
 WHERE result.outcome = 'written_off'
+  AND result.product_id <> 'testwild'
 UNION ALL
 SELECT task.task_id::bigint, item.product_id, item.item_id,
        item.movement_id, movement.created_at
@@ -22,6 +24,7 @@ LEFT JOIN wms.movements AS movement
  AND movement.product_id = item.product_id
  AND movement.movement_type = 'ship'
 WHERE item.status = 'success'
+  AND item.product_id <> 'testwild'
   AND NOT EXISTS (
       SELECT 1 FROM wms.fbs_shipment_task_results AS result
       WHERE result.item_id = item.item_id
@@ -67,6 +70,7 @@ SELECT DISTINCT ON (task.task_id::bigint)
        task.task_id::bigint, item.product_id, item.item_id, item.created_at
 FROM wms.fbs_shipment_items AS item
 CROSS JOIN LATERAL jsonb_array_elements_text(item.assembly_tasks) AS task(task_id)
+WHERE item.product_id <> 'testwild'
 ORDER BY task.task_id::bigint, item.created_at, item.item_id
 ON CONFLICT (task_id) DO NOTHING;
 
