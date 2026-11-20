@@ -80,6 +80,7 @@
 
 Префикс: `/api/containers`.
 
+- `POST /api/containers/qr-labels` - выпустить 1–1000 наклеек C-XXXXXXXX, PDF 58 × 40 мм; контейнеры не создаются. Повтор с тем же ключом возвращает тот же PDF. [Контракт](../flows/container_labels.md).
 - `POST /api/containers/register` - создать пустой контейнер; `contents` обязан быть пустым.
 - `GET /api/containers/{qr_code}` - получить контейнер по QR.
 - `PATCH /api/containers/{container_id}/status` - изменить статус контейнера, кроме уже заблокированного.

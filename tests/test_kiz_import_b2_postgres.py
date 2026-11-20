@@ -135,6 +135,7 @@ async def ingest_message(
     *,
     order_guid="B2-ORDER-001",
     organization=None,
+    event_type=None,
 ):
     supply = {"order_guid": order_guid, "supply_number": "B2-SUP-001"}
     if organization is not None:
@@ -143,10 +144,16 @@ async def ingest_message(
         "supply": supply,
         "wild_groups": groups,
     }
+    if event_type:
+        payload = {
+            "event_id": 4, "event_type": event_type, "schema_version": 1,
+            "occurred_at": "2026-11-17T13:25:37+00:00",
+            "payload": {**supply, "wild_groups": groups},
+        }
     result = await KizImportService(KizImportRepository(pool)).ingest(
         json.dumps(payload, ensure_ascii=False).encode(),
-        exchange_name="orders",
-        routing_key="orders.kiz.imported",
+        exchange_name="adapter.events" if event_type else "orders",
+        routing_key=f"events.{event_type}" if event_type else "orders.kiz.imported",
         rabbit_message_id=None,
         correlation_id=None,
         headers={},
@@ -167,7 +174,8 @@ async def ingest_payload(pool, payload):
 
 
 @pytest.mark.asyncio
-async def test_consumer_registers_without_receipt_location_or_stock_and_replays(pool, monkeypatch):
+@pytest.mark.parametrize("event_type", [None, "local", "international"])
+async def test_consumer_registers_without_receipt_location_or_stock_and_replays(pool, monkeypatch, event_type):
     from app import consumer
     from app.core.schemas.kiz_import import KizImportProcessResult
 
@@ -184,10 +192,20 @@ async def test_consumer_registers_without_receipt_location_or_stock_and_replays(
         headers = {}
 
         def __init__(self, guid):
-            self.body = json.dumps({
+            payload = {
                 "supply": {"supply_guid": guid, "organization": "ВВТ ВЕКТОР ООО"},
                 "wild_groups": [{"wild": "testwild", "mark_codes": [code]}],
-            }).encode()
+            }
+            if event_type:
+                self.exchange = "adapter.events"
+                self.routing_key = f"events.{event_type}"
+                self.headers = {"event_type": event_type, "schema_version": "1"}
+                payload = {
+                    "event_id": 4, "event_type": event_type, "schema_version": 1,
+                    "occurred_at": "2026-11-17T13:25:37+00:00",
+                    "payload": {**payload["supply"], "wild_groups": payload["wild_groups"]},
+                }
+            self.body = json.dumps(payload).encode()
             self.acked = False
 
         async def ack(self):
@@ -203,11 +221,12 @@ async def test_consumer_registers_without_receipt_location_or_stock_and_replays(
 
     monkeypatch.setattr(consumer, "get_db_pool", get_pool)
     first = Message("FIRST-GUID")
-    await consumer._process_kiz_import_message(first, queue_name="orders.kiz.imported")
+    queue_name = "adapter.wms" if event_type else "orders.kiz.imported"
+    await consumer._process_kiz_import_message(first, queue_name=queue_name)
     assert first.acked
     deliveries = [Message("SECOND-GUID"), Message("SECOND-GUID")]
     await asyncio.gather(*[
-        consumer._process_kiz_import_message(message, queue_name="orders.kiz.imported")
+        consumer._process_kiz_import_message(message, queue_name=queue_name)
         for message in deliveries
     ])
     assert all(message.acked for message in deliveries)
@@ -225,6 +244,13 @@ async def test_consumer_registers_without_receipt_location_or_stock_and_replays(
         assert await connection.fetchval("SELECT count(*) FROM wms.movements") == 0
         assert await connection.fetchval("SELECT count(*) FROM wms.inventory") == 0
         message_id = await connection.fetchval("SELECT min(message_id) FROM wms.kiz_import_messages")
+        saved = await service.get_message(message_id)
+        assert saved["raw_payload"] == json.loads(first.body)
+        assert saved["routing_key"] == first.routing_key
+        metadata = await connection.fetchval("SELECT metadata FROM wms.kiz_events LIMIT 1")
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata)
+        assert metadata["source"] == first.routing_key
     replay = await service.process_message(message_id, "MISSING-LOCATION")
     KizImportProcessResult.model_validate(replay)
     assert replay["new_kiz_count"] == 0
@@ -242,6 +268,50 @@ async def test_existing_product_without_receipt_line_is_registered(pool):
     result = await KizImportService(KizImportRepository(pool)).process_message(message_id)
     assert result["new_kiz_count"] == 1
     assert result["groups"][0]["receipt_quantity"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changes,error_code", [
+    ({"event_type": "unknown"}, "UNSUPPORTED_EVENT_TYPE"),
+    ({"schema_version": 2}, "UNSUPPORTED_SCHEMA_VERSION"),
+    ({"payload": None}, "INVALID_EVENT_PAYLOAD"),
+])
+async def test_consumer_persists_rejected_adapter_envelope_before_ack(pool, monkeypatch, changes, error_code):
+    from app import consumer
+
+    payload = {
+        "event_id": 7, "event_type": "international", "schema_version": 1,
+        "payload": {"supply_guid": "GUID", "wild_groups": []}, **changes,
+    }
+
+    class Message:
+        body = json.dumps(payload).encode()
+        exchange = "adapter.events"
+        routing_key = "events.international"
+        message_id = "7"
+        correlation_id = None
+        headers = {}
+        acked = False
+
+        async def ack(self):
+            async with pool.acquire() as connection:
+                row = await connection.fetchrow("SELECT * FROM wms.kiz_import_messages")
+                assert row["business_status"] == "rejected"
+                assert row["business_error_code"] == error_code
+                assert json.loads(row["raw_payload"]) == payload
+                assert await connection.fetchval("SELECT count(*) FROM wms.kiz") == 0
+            self.acked = True
+
+        async def nack(self, *, requeue):
+            pytest.fail("A persisted business rejection must be acknowledged")
+
+    async def get_pool():
+        return pool
+
+    monkeypatch.setattr(consumer, "get_db_pool", get_pool)
+    message = Message()
+    await consumer._process_kiz_import_message(message, queue_name="adapter.wms")
+    assert message.acked
 
 
 @pytest.mark.asyncio
@@ -641,7 +711,8 @@ async def test_unknown_receipt_product_and_receipt_line_are_rejected(
 
 
 @pytest.mark.asyncio
-async def test_partial_import_unknown_product_replay_and_corrected_delivery(pool):
+@pytest.mark.parametrize("event_type", [None, "local", "international"])
+async def test_partial_import_unknown_product_replay_and_corrected_delivery(pool, event_type):
     from app.core.schemas.kiz_import import KizImportProcessResult
 
     await prepare_receipt(pool, {"testwild": 2, "testwild2": 2})
@@ -649,7 +720,7 @@ async def test_partial_import_unknown_product_replay_and_corrected_delivery(pool
     message_id = await ingest_message(pool, [
         {"wild": "testwild", "mark_codes": ["GOOD-1"]},
         {"wild": "Testwild2", "mark_codes": ["CORRECT-LATER"]},
-    ])
+    ], event_type=event_type)
     first = await service.process_message(message_id)
     assert first["is_partial"] is True
     assert first["new_kiz_count"] == 1
@@ -672,7 +743,7 @@ async def test_partial_import_unknown_product_replay_and_corrected_delivery(pool
     assert replay["rejected_groups"] == first["rejected_groups"]
     corrected_id = await ingest_message(pool, [
         {"wild": "testwild2", "mark_codes": ["CORRECT-LATER"]},
-    ])
+    ], event_type=event_type)
     assert (await service.process_message(corrected_id))["new_kiz_count"] == 1
     async with pool.acquire() as connection:
         assert await connection.fetchval("SELECT count(*) FROM wms.kiz_events") == 2

@@ -291,8 +291,8 @@ async def _process_kiz_import_message(message, *, queue_name: str) -> None:
         return
 
     if result.used_supply_guid_alias:
-        kiz_import_logger.warning(
-            "KIZ import source field mismatch: supply_guid вместо order_guid | message_id=%s",
+        kiz_import_logger.info(
+            "KIZ import GUID получен из supply_guid | message_id=%s",
             result.message_id,
         )
     kiz_import_logger.info(

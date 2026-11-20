@@ -247,6 +247,18 @@ active на существующей россыпи, receipt import создаё
 
 ## KIZ receipt import B2.1
 
+- Основной источник с 2026-11-19 — `adapter.wms`: event_type `local` и
+  `international` обрабатываются одинаково при целочисленной schema_version=1.
+  Реквизиты берутся из payload.supply_guid (fallback для order_guid),
+  payload.supply_number/organization, группы — payload.wild_groups.
+  Исходный envelope сохраняется целиком. Старый supply/wild_groups поддерживается.
+- Неизвестный тип/версия или payload не object отклоняют всё сообщение до
+  применения групп. Отказ сохраняется в inbox и ACK-ается после commit;
+  системные ошибки по-прежнему вызывают NACK/requeue.
+- event_id не заменяет проверку существующей identity КИЗ: разные события могут
+  повторять тот же бизнес-набор. События регистрации новых КИЗ сохраняют source
+  из фактического routing_key, например events.local/events.international.
+
 - B2.1 регистрирует identity для receipt, но не назначает KIZ физической единице и не создаёт receipt/movement.
 - Новый `receipt_import` KIZ имеет `lifecycle_status=registered`, `location_id=NULL`, `container_id=NULL`.
 - Registered KIZ не участвует в `identified/unidentified` и physical guards; physical identity определяют только active KIZ с holder.
@@ -374,6 +386,14 @@ KIZ выбираются явно; пустой список расходует 
   `ship`; `quantity` относится ко всему movement, а GET не исправляет anomalies.
 
 ## Container Stage 3B B1
+
+- Предварительная печать: `POST /api/containers/qr-labels` выдаёт 1–1000 номеров
+  `C-XXXXXXXX` и PDF 58 × 40 мм без создания контейнеров и физических движений.
+- Диапазоны выдаются единой транзакционной нумерацией; выпущенные номера не используются
+  повторно. Ключ печати глобален: те же параметры возвращают тот же сохранённый PDF,
+  другие параметры с тем же ключом дают 409. Ошибка рендера не освобождает диапазон.
+- QR и читаемый текст содержат один полный номер; тип и адрес назначаются через
+  существующую регистрацию при использовании наклейки. [Подробности](../flows/container_labels.md).
 
 - `container_id` и `qr_code` после создания неизменяемы; hard delete и QR reuse другой
   identity запрещены supported protocol.

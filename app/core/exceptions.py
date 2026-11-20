@@ -31,6 +31,14 @@ class LocationNotActiveError(DomainException):
 # === Containers ===
 
 
+class ContainerLabelConflictError(DomainException):
+    """Label request conflicts with an existing batch or exhausted numbering."""
+
+    def __init__(self, message: str, *, error_code: str):
+        super().__init__(message)
+        self.error_code = error_code
+
+
 class ContainerNotFoundError(DomainException):
     """Контейнер не найден"""
 

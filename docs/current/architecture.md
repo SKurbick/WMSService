@@ -136,7 +136,9 @@ Write path `POST /api/kit-operations` выполняется в одной DB tr
 ## KIZ import raw inbox
 
 Отдельный `start_kiz_import_consumer()` пассивно подключается к существующей очереди
-`orders.kiz.imported` и не использует FBS/reservation processing. Адаптер передаёт bytes
+`adapter.wms` и не использует FBS/reservation processing. Очередь получает
+`events.local` и `events.international` из `adapter.events`; оба типа используют
+один контракт payload, schema_version=1. Адаптер передаёт bytes
 и RabbitMQ metadata в `KizImportService`, repository записывает одну строку
 `wms.kiz_import_messages` в отдельной транзакции. Consumer ACK-ает сообщение только после
 регистрации КИЗ или сохранения бизнес-отказа; ошибка БД приводит к NACK/requeue.
@@ -144,6 +146,11 @@ Write path `POST /api/kit-operations` выполняется в одной DB tr
 R1 является только ingestion/audit слоем: raw body и parsed JSON сохраняются без
 складских операций. Consumer выключен по умолчанию настройкой
 `KIZ_IMPORT_CONSUMER_ENABLED=false` и запускается независимой lifespan task.
+Перед business apply service преобразует envelope в памяти в существующий
+контракт supply/wild_groups. Исходные envelope и RabbitMQ metadata сохраняются
+без изменений. Неподдерживаемые типы/версии сохраняются как business rejected;
+старые сообщения supply/wild_groups остаются доступны для replay.
+Exchange/routing key settings диагностические; consumer не изменяет bindings.
 
 ## KIZ import controlled business apply
 

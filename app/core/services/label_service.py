@@ -12,6 +12,50 @@ class LabelService:
 
     _pdf_font_name: Optional[str] = None
 
+    def generate_container_labels_pdf(self, first_number: int, last_number: int) -> bytes:
+        """58 × 40 mm pages with vector QR modules and a full readable code."""
+        from reportlab.lib.units import mm
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        page_width, page_height = 58 * mm, 40 * mm
+        pdf = canvas.Canvas(
+            buffer, pagesize=(page_width, page_height), invariant=1, pageCompression=1,
+        )
+        pdf.setTitle("WMS container labels")
+        for number in range(first_number, last_number + 1):
+            code = f"C-{number:08d}"
+            qr = qrcode.QRCode(
+                error_correction=qrcode.constants.ERROR_CORRECT_Q,
+                box_size=1, border=4,
+            )
+            qr.add_data(code)
+            qr.make(fit=True)
+            matrix = qr.get_matrix()
+            # 203 dpi printers use 8 dots/mm: each module spans an integer
+            # number of dots. Vector rectangles avoid image interpolation.
+            module_mm = int(30 / len(matrix) * 8) / 8
+            module = module_mm * mm
+            qr_width = len(matrix) * module
+            left = (page_width - qr_width) / 2
+            bottom = 9 * mm
+            path = pdf.beginPath()
+            for row_index, row in enumerate(matrix):
+                for column, black in enumerate(row):
+                    if black:
+                        path.rect(
+                            left + column * module,
+                            bottom + (len(matrix) - row_index - 1) * module,
+                            module, module,
+                        )
+            pdf.setFillColorRGB(0, 0, 0)
+            pdf.drawPath(path, stroke=0, fill=1)
+            pdf.setFont("Helvetica-Bold", 15)
+            pdf.drawCentredString(page_width / 2, 3 * mm, code)
+            pdf.showPage()
+        pdf.save()
+        return buffer.getvalue()
+
     def _load_font(self, size: int) -> ImageFont.FreeTypeFont:
         for path in (
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",

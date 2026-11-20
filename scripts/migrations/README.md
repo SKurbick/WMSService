@@ -273,3 +273,20 @@ Production apply агентом не выполнялся. [B3 runbook](../../do
 holder authorization, deferred final integrity и container-aware KIZ inventory guard.
 Она не создаёт movements и не изменяет business stock. Production apply выполняет владелец
 БД. [C1 runbook](../../docs/flows/container_stage3c_phase_c1.md).
+
+## Предварительная печать контейнерных наклеек — 2026-11-20
+
+После container B4/C1 применить `20261120_add_container_labels.sql` до включения
+`POST /api/containers/qr-labels`. Создаются `wms.container_label_counter` (одна строка)
+и `wms.container_label_batches` (диапазоны, ключи повтора, сохранённые PDF).
+Счётчик инициализируется максимумом существующих QR вида C-XXXXXXXX.
+Старые коды/контейнеры/остатки не изменяются; скрипт выполняется один раз в транзакции.
+На время инициализации берётся SHARE lock containers; lock timeout — 10 секунд.
+
+Runtime роли нужны SELECT/UPDATE counter, SELECT/INSERT/UPDATE batches,
+USAGE sequence `wms.container_label_batches_batch_id_seq` и права для SHARE lock
+containers; необходимые привилегии проверяет владелец БД на runtime роли.
+Имя production роли задаётся владельцем БД; GRANT на PUBLIC не добавляется.
+Откат приложения возможен с сохранением таблиц; удаление счётчика/выпусков приведёт
+к риску повторной выдачи уже напечатанных номеров и не является безопасным rollback.
+Production apply агентом не выполнялся. [Контракт](../../docs/flows/container_labels.md).

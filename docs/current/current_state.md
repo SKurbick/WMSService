@@ -10,6 +10,11 @@ Registered КИЗ не резервирует physical stock; active КИЗ со
 
 ## Назначение
 
+Добавлена предварительная печать контейнерных наклеек:
+`POST /api/containers/qr-labels` выдаёт читаемые номера C-XXXXXXXX и PDF 58 × 40 мм.
+Контейнер создаётся позднее существующим register. Требуется миграция
+`20261120_add_container_labels.sql`. [Контракт](../flows/container_labels.md).
+
 Проект является FastAPI-сервисом WMS для адресного хранения. Основной код находится в `app/`.
 
 Сервис покрывает:
@@ -210,7 +215,10 @@ Changed/physical/movement fields намеренно отсутствуют: ст
 
 ## KIZ import raw inbox
 
-Подготовлен выключенный по умолчанию RabbitMQ consumer очереди `orders.kiz.imported`.
+Подготовлен выключенный по умолчанию RabbitMQ consumer очереди `adapter.wms`.
+Принимает envelope schema_version=1 для обоих event_type: local и international;
+реквизиты поставки и wild_groups извлекаются из payload. Старый формат
+orders.kiz.imported поддерживается для сохранённых сообщений и replay.
 Он сохраняет raw payload, parsed JSON, диагностические счётчики и RabbitMQ metadata в
 `wms.kiz_import_messages`. Malformed JSON также сохраняется и ACK-ается после commit;
 ошибка записи БД приводит к NACK/requeue. Доступны read-only endpoints списка и detail.

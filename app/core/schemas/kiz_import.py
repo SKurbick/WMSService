@@ -17,14 +17,14 @@ class KizImportMessageListItem(BaseModel):
     )
     order_guid: str | None = Field(
         None,
-        description="GUID поступления из supply.order_guid; при отсутствии используется временный аналог supply.supply_guid.",
+        description="GUID из payload.order_guid или payload.supply_guid события Adapter; для старых сообщений — из supply.order_guid или supply.supply_guid.",
     )
     supply_number: str | None = Field(
-        None, description="Номер поставки из supply.supply_number; диагностическое поле."
+        None, description="Номер поставки из payload.supply_number (legacy: supply.supply_number); диагностическое поле."
     )
     organization: str | None = Field(
         None,
-        description="Организация из supply.organization без пробелов по краям; отсутствие поля соответствует null.",
+        description="Организация из payload.organization (legacy: supply.organization) без пробелов по краям; отсутствие поля соответствует null.",
     )
     exchange_name: str | None = Field(
         None, description="Имя обменника RabbitMQ, из которого доставлено сообщение."

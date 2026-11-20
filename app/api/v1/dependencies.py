@@ -8,6 +8,10 @@ from app.core.services.kiz_report_service import KizReportService
 from app.infrastructure.database.repositories.kiz_report_repository import KizReportRepository
 
 from app.infrastructure.database.connection import get_db_pool
+from app.infrastructure.database.repositories.container_label_repository import (
+    ContainerLabelRepository,
+)
+from app.core.services.container_label_service import ContainerLabelService
 
 # Repositories
 from app.infrastructure.database.repositories.location_repository import LocationRepository
@@ -77,6 +81,10 @@ from app.core.services.container_unpack_all_service import ContainerUnpackAllSer
 
 
 # === Repositories ===
+
+
+def get_container_label_service(pool: Pool = Depends(get_db_pool)) -> ContainerLabelService:
+    return ContainerLabelService(ContainerLabelRepository(pool))
 
 
 def get_location_repository(pool: Pool = Depends(get_db_pool)) -> LocationRepository:

@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from app.core.exceptions import (
     DomainException,
+    ContainerLabelConflictError,
     LocationNotFoundError,
     ContainerNotFoundError,
     InventoryNotFoundError,
@@ -58,6 +59,13 @@ logger = logging.getLogger(__name__)
 
 def add_exception_handlers(app: FastAPI):
     """Добавить обработчики исключений в приложение"""
+
+    @app.exception_handler(ContainerLabelConflictError)
+    async def container_label_conflict_handler(request, exc):
+        return JSONResponse(
+            status_code=409,
+            content={"detail": str(exc), "error_code": exc.error_code},
+        )
 
     @app.exception_handler(KizNotFoundError)
     async def kiz_not_found_handler(request, exc):

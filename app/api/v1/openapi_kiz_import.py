@@ -1,5 +1,7 @@
 """Русские описания и примеры ответов API регистрации и активации КИЗ."""
 
+import json
+
 
 ACTIVATION_EXAMPLE = {
     "operation_id": 42,
@@ -24,8 +26,8 @@ MESSAGE_EXAMPLE = {
     "order_guid": "test-receipt-001",
     "supply_number": "TEST-SUPPLY-001",
     "organization": "Вектор",
-    "exchange_name": "",
-    "routing_key": "orders.kiz.imported",
+    "exchange_name": "adapter.events",
+    "routing_key": "events.local",
     "wild_group_count": 1,
     "mark_code_count": 2,
     "business_status": "pending",
@@ -36,21 +38,21 @@ MESSAGE_EXAMPLE = {
 }
 
 RAW_PAYLOAD_EXAMPLE = {
-    "supply": {
-        "order_guid": "test-receipt-001",
+    "event_id": 4,
+    "event_type": "local",
+    "schema_version": 1,
+    "occurred_at": "2026-11-17T13:25:37Z",
+    "payload": {
+        "supply_guid": "test-receipt-001",
         "supply_number": "TEST-SUPPLY-001",
         "organization": "Вектор",
+        "wild_groups": [{"wild": "testwild", "mark_codes": ["B21-KIZ-1", "B21-KIZ-2"]}],
     },
-    "wild_groups": [{"wild": "testwild", "mark_codes": ["B21-KIZ-1", "B21-KIZ-2"]}],
 }
 
 MESSAGE_DETAIL_EXAMPLE = {
     **MESSAGE_EXAMPLE,
-    "raw_body": (
-        '{"supply":{"order_guid":"test-receipt-001",'
-        '"supply_number":"TEST-SUPPLY-001","organization":"Вектор"},'
-        '"wild_groups":[{"wild":"testwild","mark_codes":["B21-KIZ-1","B21-KIZ-2"]}]}'
-    ),
+    "raw_body": json.dumps(RAW_PAYLOAD_EXAMPLE, ensure_ascii=False),
     "raw_payload": RAW_PAYLOAD_EXAMPLE,
     "parse_error": None,
     "rabbit_message_id": "producer-message-001",
@@ -242,7 +244,11 @@ PROCESS_DOCUMENTATION = {
     "summary": "Зарегистрировать КИЗ из сохранённого сообщения поступления",
     "description": (
         "Применяет или повторяет сообщение из журнала. Включённый consumer автоматически выполняет ту же регистрацию после сохранения доставки. Тело HTTP-запроса не требуется: данные берутся "
-        "из сохранённого raw_payload. Ожидается объект с `supply.order_guid`, необязательными "
+        "из сохранённого raw_payload. Основной источник — adapter.wms: оболочка с "
+        "event_type=local или international, целочисленной schema_version=1 и объектом payload. "
+        "payload содержит supply_guid (или order_guid), необязательные supply_number/organization "
+        "и wild_groups. Неизвестные типы/версии отклоняются с сохранением причины. "
+        "Старый формат inbox также поддерживается: объект с `supply.order_guid`, необязательными "
         "`supply_number` и `organization`, массивом `wild_groups` из объектов `wild` и "
         "`mark_codes`. Допускается временный аналог `supply.supply_guid`; если оба GUID переданы, "
         "они должны совпадать. Для mark_codes используются буквально первые 24 символа; короткие коды сохраняются целиком. Пробелы и регистр не изменяются, дубликаты проверяются после сокращения.\n\n"

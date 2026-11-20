@@ -102,6 +102,78 @@ async def test_supply_guid_alias_preserves_raw_and_reports_mismatch():
     assert result.organization is None
 
 
+def adapter_event(event_type="local", **changes):
+    return {
+        "event_id": 4,
+        "event_type": event_type,
+        "schema_version": 1,
+        "occurred_at": "2026-11-17T13:25:37+00:00",
+        "payload": {
+            "supply_guid": "adapter-guid",
+            "supply_number": "SUP-ADAPTER",
+            "organization": "  Вектор  ",
+            "wild_groups": [{"wild": "testwild", "mark_codes": ['KIZ!"%', "X" * 30]}],
+        },
+        **changes,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event_type", ["local", "international"])
+async def test_adapter_event_preserves_envelope_and_extracts_business_fields(event_type):
+    repository = RecordingRepository()
+    payload = adapter_event(event_type)
+    body = json.dumps(payload, ensure_ascii=False).encode()
+    service = KizImportService(repository)
+    result = await service.ingest(
+        body, exchange_name="adapter.events", routing_key=f"events.{event_type}",
+        rabbit_message_id="4", correlation_id=None,
+        headers={"event_type": event_type, "schema_version": "1"},
+    )
+    saved = repository.rows[0]
+    request = service._canonicalize(saved)
+
+    assert saved["raw_body"].encode() == body
+    assert saved["raw_payload"] == payload
+    assert saved["headers"] == {"event_type": event_type, "schema_version": "1"}
+    assert result.order_guid == request.order_guid == "adapter-guid"
+    assert result.supply_number == request.supply_number == "SUP-ADAPTER"
+    assert result.organization == request.organization == "Вектор"
+    assert (result.wild_group_count, result.mark_code_count) == (1, 2)
+    assert request.codes_by_product == {"testwild": ['KIZ!"%', "X" * 24]}
+    assert request.source == f"events.{event_type}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changes,error_code", [
+    ({"event_type": "other"}, "UNSUPPORTED_EVENT_TYPE"),
+    ({"event_type": None}, "UNSUPPORTED_EVENT_TYPE"),
+    ({"schema_version": 2}, "UNSUPPORTED_SCHEMA_VERSION"),
+    ({"schema_version": "1"}, "UNSUPPORTED_SCHEMA_VERSION"),
+    ({"schema_version": True}, "UNSUPPORTED_SCHEMA_VERSION"),
+    ({"payload": []}, "INVALID_EVENT_PAYLOAD"),
+    ({"payload": None}, "INVALID_EVENT_PAYLOAD"),
+])
+async def test_invalid_adapter_envelope_is_saved_but_rejected_for_business_apply(changes, error_code):
+    repository = RecordingRepository()
+    payload = adapter_event(**changes)
+    await ingest(repository, json.dumps(payload).encode())
+    assert repository.rows[0]["raw_payload"] == payload
+    with pytest.raises(KizImportBusinessError) as caught:
+        KizImportService(repository)._canonicalize(repository.rows[0])
+    assert caught.value.error_code == error_code
+
+
+def test_adapter_envelope_cannot_fall_back_to_legacy_fields():
+    payload = adapter_event(schema_version=2)
+    payload.update(supply={"order_guid": "legacy"}, wild_groups=[])
+    with pytest.raises(KizImportBusinessError) as caught:
+        KizImportService(RecordingRepository())._canonicalize(
+            {"parse_status": "received", "raw_payload": payload}
+        )
+    assert caught.value.error_code == "UNSUPPORTED_SCHEMA_VERSION"
+
+
 @pytest.mark.parametrize("organization", ["", "   ", 42, ["Вектор"]])
 def test_invalid_optional_organization_is_rejected_during_business_apply(organization):
     service = KizImportService(RecordingRepository())

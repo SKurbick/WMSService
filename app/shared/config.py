@@ -34,10 +34,11 @@ class Settings(BaseSettings):
     RABBITMQ_QUEUE: str = "wms.fbs.write_off"
     EXTERNAL_FBS_QUEUE: str = "wms.fbs.external_write_off"
     STOCK_RESERVATION_QUEUE: str = "wms.stock.reservations"
-    KIZ_IMPORT_QUEUE: str = "orders.kiz.imported"
+    KIZ_IMPORT_QUEUE: str = "adapter.wms"
     RABBITMQ_EXCHANGE: str = "orders"
-    KIZ_IMPORT_EXCHANGE: str = "orders"
-    KIZ_IMPORT_ROUTING_KEY: str = "orders.kiz.imported"
+    # Diagnostic settings; the consumer opens the existing queue passively.
+    KIZ_IMPORT_EXCHANGE: str = "adapter.events"
+    KIZ_IMPORT_ROUTING_KEY: str = "events.*"
     KIZ_IMPORT_RECEIPT_LOCATION_CODE: str = "PUSHKINO-ПРИЁМКА"
     CONSUMER_ENABLED: bool = True
     EXTERNAL_FBS_CONSUMER_ENABLED: bool = False

@@ -1,6 +1,7 @@
 """API endpoints для контейнеров"""
 
 from fastapi import APIRouter, Depends, status, Query, Path
+from fastapi.responses import Response
 from typing import List, Optional
 
 from app.core.schemas.container import (
@@ -14,8 +15,53 @@ from app.core.schemas.container import (
 )
 from app.core.services.container_service import ContainerService
 from app.api.v1.dependencies import get_container_service
+from app.api.v1.dependencies import get_container_label_service
+from app.core.schemas.container_labels import ContainerLabelsRequest
+from app.core.services.container_label_service import ContainerLabelService
 
 router = APIRouter(prefix="/containers", tags=["Контейнеры"])
+
+
+@router.post(
+    "/qr-labels",
+    response_class=Response,
+    summary="Выпустить наклейки для будущих контейнеров",
+    description=(
+        "Резервирует 1–1000 номеров C-XXXXXXXX и возвращает PDF: одна страница "
+        "58 × 40 мм на наклейку, QR и читаемый номер. Контейнеры не создаются. "
+        "Печатать в масштабе 100%. Тот же idempotency_key и параметры возвращают "
+        "тот же PDF; изменённые параметры с прежним ключом дают 409. "
+        "После использования наклейки зарегистрируйте контейнер через /api/containers/register."
+    ),
+    responses={
+        200: {
+            "description": "PDF с этикетками; новый выпуск или повторное скачивание.",
+            "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
+            "headers": {
+                "X-Label-Batch-Id": {"schema": {"type": "integer"}},
+                "X-Label-First-Code": {"schema": {"type": "string"}},
+                "X-Label-Last-Code": {"schema": {"type": "string"}},
+            },
+        },
+        409: {"description": "Конфликт ключа повтора либо исчерпание номеров."},
+    },
+)
+async def generate_container_labels(
+    data: ContainerLabelsRequest,
+    service: ContainerLabelService = Depends(get_container_label_service),
+):
+    batch = await service.generate(data)
+    return Response(
+        content=batch["pdf_data"],
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="container_labels_{batch["batch_id"]}.pdf"',
+            "Cache-Control": "no-store",
+            "X-Label-Batch-Id": str(batch["batch_id"]),
+            "X-Label-First-Code": f'C-{batch["first_number"]:08d}',
+            "X-Label-Last-Code": f'C-{batch["last_number"]:08d}',
+        },
+    )
 
 
 @router.post(

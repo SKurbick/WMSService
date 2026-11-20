@@ -842,3 +842,43 @@ Ship movement и shipped event объединяются только по точ
 - В Compose добавляется только env_file. Дополнительные restart/healthcheck/logging,
   init и stop_grace_period убраны по замечанию пользователя как выходящие за задачу.
   Миграции при старте контейнера автоматически не запускаются.
+
+## 2026-11-19 — Источник импорта КИЗ adapter.wms
+
+- Основной KIZ consumer переводится с orders.kiz.imported на adapter.wms.
+  По требованию пользователя принимаются оба event_type — local и international;
+  ожидается одинаковый payload. Поддерживается целочисленная schema_version=1.
+- Исходный envelope сохраняется в существующий raw inbox; преобразование в
+  supply/wild_groups выполняется только в памяти для прежнего business apply.
+  payload.supply_guid используется существующим fallback как информационный
+  order_guid; правила registration, product corrections, partial apply, locks,
+  replay и физические остатки не меняются.
+- Неизвестные типы/версии и неверный payload сохраняются как business rejected
+  до обработки групп; ACK после commit, системная ошибка вызывает requeue.
+- Старый формат оставлен для истории inbox и повторной обработки; отдельные
+  consumer или таблицы для local/international не создаются. Source новых
+  registration events берётся из routing_key, envelope остаётся доступен по inbox ID.
+- Consumer по-прежнему открывает очередь пассивно, не создаёт bindings.
+  KIZ_IMPORT_EXCHANGE/ROUTING_KEY — диагностика; events.* обозначает оба ключа.
+  Существующие .env overrides нужно заменить явно. Реальные .env не редактировались.
+- Миграция БД и новые endpoints не требуются. International проверен общими
+  тестами по согласованному контракту; реального сообщения international пока нет.
+
+## 2026-11-20 — Предварительная печать читаемых QR контейнеров
+
+- Печать отделена от регистрации: новый `POST /api/containers/qr-labels` резервирует
+  номера C-XXXXXXXX и выдаёт PDF 58 × 40 мм; существующий register принимает QR
+  при использовании наклейки. Тип и адрес в QR не включаются.
+- Выбран сохраняемый транзакционный счётчик и реестр выпусков с уникальным ключом.
+  Выдача сериализуется row lock счётчика; короткий SHARE lock containers защищает
+  проверку ранее использованных номеров от параллельной регистрации.
+- PDF генерируется вне транзакции в thread pool, затем сохраняется в bytea.
+  Ошибка генерации оставляет диапазон за тем же ключом. Повторы возвращают
+  сохранённые байты; конфликт параметров даёт 409. Номера не переиспользуются.
+- Выбран QR Model 2/Q с белым полем 4 модуля и полным номером крупным шрифтом.
+  Одна страница равна одной этикетке; печать 100%. Лимит — 1000 этикеток.
+- Требуется migration `20261120_add_container_labels.sql`; runtime роль получает
+  SELECT/UPDATE на counter, SELECT/INSERT/UPDATE на batches, USAGE на её sequence
+  и права для SHARE table lock на containers.
+- Retention выпусков не вводится. Register принимает внешние коды без обязательной
+  проверки выпуска. [Контракт](../flows/container_labels.md).

@@ -2,7 +2,7 @@
 
 import base64
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Mapping
@@ -36,6 +36,7 @@ class KizImportBusinessRequest:
     supply_number: str | None
     organization: str | None
     codes_by_product: dict[str, list[str]]
+    source: str = "orders.kiz.imported"
 
 
 def _json_safe(value: Any) -> Any:
@@ -65,6 +66,47 @@ class KizImportService:
 
     def __init__(self, repository: KizImportRepository):
         self.repository = repository
+
+    @staticmethod
+    def _extract_payload(raw_payload: dict[str, Any], *, validate: bool = True) -> dict[str, Any]:
+        """Adapt an event in memory; legacy inbox payloads remain replayable."""
+        event_fields = ("payload", "event_type", "schema_version", "event_id", "occurred_at")
+        if not any(key in raw_payload for key in event_fields):
+            return raw_payload
+        if validate:
+            if raw_payload.get("event_type") not in ("local", "international"):
+                raise KizImportBusinessError(
+                    "Поддерживаются event_type local и international",
+                    error_code="UNSUPPORTED_EVENT_TYPE",
+                )
+            version = raw_payload.get("schema_version")
+            if not isinstance(version, int) or isinstance(version, bool) or version != 1:
+                raise KizImportBusinessError(
+                    "Поддерживается только schema_version=1",
+                    error_code="UNSUPPORTED_SCHEMA_VERSION",
+                )
+        payload = raw_payload.get("payload")
+        if not isinstance(payload, dict):
+            if validate:
+                raise KizImportBusinessError(
+                    "Поле payload обязательно и должно быть object",
+                    error_code="INVALID_EVENT_PAYLOAD",
+                )
+            return {}
+        return {
+            "supply": {key: payload[key] for key in (
+                "order_guid", "supply_guid", "supply_number", "organization",
+            ) if key in payload},
+            "wild_groups": payload.get("wild_groups"),
+        }
+
+    def _business_payload(self, message: dict[str, Any]) -> dict[str, Any]:
+        if message["parse_status"] != "received" or not isinstance(message["raw_payload"], dict):
+            raise KizImportBusinessError(
+                "Сообщение не содержит корректный JSON object",
+                error_code="INVALID_RAW_PAYLOAD",
+            )
+        return self._extract_payload(message["raw_payload"])
 
     async def ingest(
         self,
@@ -99,7 +141,8 @@ class KizImportService:
         mark_code_count = 0
 
         if isinstance(raw_payload, dict):
-            supply = raw_payload.get("supply")
+            payload = self._extract_payload(raw_payload, validate=False)
+            supply = payload.get("supply")
             if isinstance(supply, dict):
                 if supply.get("order_guid") is not None:
                     order_guid = str(supply["order_guid"])
@@ -112,7 +155,7 @@ class KizImportService:
                 if isinstance(source_organization, str) and source_organization.strip():
                     organization = source_organization.strip()
 
-            wild_groups = raw_payload.get("wild_groups")
+            wild_groups = payload.get("wild_groups")
             if isinstance(wild_groups, list):
                 wild_group_count = len(wild_groups)
                 mark_code_count = sum(
@@ -207,9 +250,14 @@ class KizImportService:
         receipt_location_code: str | None,
     ) -> dict[str, Any]:
         # Validate shared fields before applying any group. Keep raw inbox immutable.
-        payload = message.get("raw_payload")
-        if not isinstance(payload, dict) or not isinstance(payload.get("wild_groups"), list):
+        payload = self._business_payload(message)
+        if not isinstance(payload.get("wild_groups"), list):
             self._canonicalize(message)
+        # Preserve transport provenance while passing adapted groups to validation.
+        source = message.get("routing_key") or (
+            "adapter.wms" if "payload" in message["raw_payload"] else self.SOURCE
+        )
+        message = {**message, "routing_key": source}
         envelope = {**message, "raw_payload": {**payload, "wild_groups": []}}
         header = self._canonicalize(envelope)
         requests = []
@@ -351,13 +399,7 @@ class KizImportService:
         return result
 
     def _canonicalize(self, message: dict[str, Any]) -> KizImportBusinessRequest:
-        if message["parse_status"] != "received" or not isinstance(message["raw_payload"], dict):
-            raise KizImportBusinessError(
-                "Сообщение не содержит корректный JSON object",
-                error_code="INVALID_RAW_PAYLOAD",
-            )
-
-        payload = message["raw_payload"]
+        payload = self._business_payload(message)
         supply = payload.get("supply")
         if not isinstance(supply, dict):
             raise KizImportBusinessError(
@@ -444,6 +486,7 @@ class KizImportService:
             supply_number=supply_number,
             organization=organization,
             codes_by_product=codes_by_product,
+            source=message.get("routing_key") or self.SOURCE,
         )
 
     async def _apply_message(
@@ -470,9 +513,7 @@ class KizImportService:
                 resolved.setdefault(target, []).append(code)
             if not codes:
                 resolved.setdefault(product_id, [])
-        request = KizImportBusinessRequest(
-            request.order_guid, request.supply_number, request.organization, resolved,
-        )
+        request = replace(request, codes_by_product=resolved)
         product_ids = sorted(request.codes_by_product)
         products = await self.repository.lock_products(connection, product_ids)
         missing_products = sorted(set(product_ids) - {row["id"] for row in products})
@@ -495,7 +536,7 @@ class KizImportService:
         existing_terminal: dict[str, list[Any]] = {product_id: [] for product_id in product_ids}
         created_by_product: dict[str, list[Any]] = {product_id: [] for product_id in product_ids}
         metadata = {
-            "source": self.SOURCE,
+            "source": request.source,
             "order_guid": request.order_guid,
             "supply_number": request.supply_number,
             "organization": request.organization,

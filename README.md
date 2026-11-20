@@ -71,6 +71,33 @@ consumers и retry worker, у которого пока нет конкурен�
 по версии: сборка не полностью воспроизводима. Их разделение и фиксация версий
 требуют отдельной проверки зависимостей.
 
+## Импорт КИЗ из Adapter
+
+Для получения `local` и `international` из существующей очереди задайте в `.env`:
+
+```dotenv
+KIZ_IMPORT_CONSUMER_ENABLED=true
+KIZ_IMPORT_QUEUE=adapter.wms
+KIZ_IMPORT_EXCHANGE=adapter.events
+KIZ_IMPORT_ROUTING_KEY=events.*
+KIZ_IMPORT_RECEIPT_LOCATION_CODE=PUSHKINO-ПРИЁМКА
+```
+
+`RABBITMQ_URL` остаётся текущим URI подключения к брокеру, vhost `/`.
+Значения exchange/routing key используются для диагностики: consumer пассивно
+открывает очередь, не создаёт bindings. На брокере `adapter.wms` должна получать
+оба ключа: `events.local` и `events.international` из `adapter.events`.
+Одна очередь обслуживает оба типа; второй consumer для international не нужен.
+Формат — envelope с `event_type`, целочисленной `schema_version=1`, объектом
+`payload` с `supply_guid`, `supply_number`, `organization` и `wild_groups`.
+Payload international обрабатывается по тому же контракту, что local.
+Старый формат `supply`/`wild_groups` сохранён для обработки истории inbox.
+
+В `.env.example` consumer выключен; для рабочего запуска включите его явно.
+Настройки в существующем `.env` имеют приоритет над новыми defaults: замените
+старые `KIZ_IMPORT_QUEUE/EXCHANGE/ROUTING_KEY`, затем пересоберите и пересоздайте
+контейнер с новой версией кода (`docker compose up -d --build --force-recreate`).
+
 ## Миграции
 
 Alembic не используется. SQL находится в `scripts/migrations.sql` и `scripts/migrations/`. Порядок и ограничения описаны в [`scripts/migrations/README.md`](scripts/migrations/README.md). `docs/archive/snapshots/wms_schema.sql` — снимок схемы, а не замена миграций.

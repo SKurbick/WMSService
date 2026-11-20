@@ -160,6 +160,11 @@ Quantity — полное целое количество, включая КИЗ
 - 500: внутренняя ошибка или нарушенная связь данных.
 
 Импорт receipt КИЗ и активация registered → active входят в объединённый API.
+Основной consumer читает `adapter.wms`, поддерживает envelope с event_type
+`local`/`international`, целочисленной schema_version=1 и объектом payload.
+Поля поставки и wild_groups извлекаются из payload; raw JSON не переписывается.
+Неизвестный тип/версия или неверный payload дают сохранённый business rejected.
+Старый формат supply/wild_groups также обрабатывается, в том числе через `/process`.
 `GET /api/kiz-import/messages` и detail возвращают исходные сообщения; ручной
 `POST /api/kiz-import/messages/{message_id}/process` создаёт registered КИЗ без holder
 и физического резерва. Включённый consumer выполняет эту регистрацию автоматически.

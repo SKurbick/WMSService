@@ -6,6 +6,14 @@
 
 ## Схемы, типы, views
 
+Дополнение 2026-11-20 (репозиторная миграция; production apply не проверялся):
+`20261120_add_container_labels.sql` добавляет `wms.container_label_counter`
+(`singleton`, `last_number`) и `wms.container_label_batches`
+(`batch_id`, unique `idempotency_key`, `quantity`, `label_size`, `first_number`,
+`last_number`, `created_at`, nullable `pdf_data bytea`). FK на containers отсутствует:
+выпуск наклеек не создаёт контейнеры. Ограничения: количество 1–1000, размер 58x40,
+диапазон 1–99999999 и согласованность длины диапазона с количеством.
+
 - `wms` - схема WMS.
 - `public` - внешние таблицы, на которые есть FK/joins: `products`, `users`, `user_permissions`.
 - В сохранённом DDL нет `CREATE TYPE`, `CREATE DOMAIN`, `CREATE EXTENSION`.
