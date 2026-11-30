@@ -83,16 +83,26 @@ Registered КИЗ не резервирует physical stock; active КИЗ со
 
 RabbitMQ обработка разделена по очередям:
 
-- FBS write-off consumer запускается через `settings.CONSUMER_ENABLED` и слушает `settings.RABBITMQ_QUEUE`;
+- FBS write-off consumer запускается через `settings.CONSUMER_ENABLED` и слушает `settings.FBS_DELIVERED_QUEUE` (по умолчанию `fbs2.orders.delivered.aggregated`);
 - stock reservation consumer запускается через `settings.RESERVATION_CONSUMER_ENABLED` и слушает `settings.STOCK_RESERVATION_QUEUE`;
 - пустая очередь резервов не создает записей в БД: consumer просто ожидает новое сообщение от RabbitMQ;
 - ошибки БД при обработке резервов логируются с `exc_info=True` и приводят к `nack(requeue=True)`, чтобы отсутствие таблиц/view резервов не маскировалось.
 
-## External FBS write-off
+Настройки обеих очередей задаются через `.env`/окружение: `FBS_DELIVERED_QUEUE`,
+`FBS_DELIVERED_EXCHANGE`, `FBS_DELIVERED_ROUTING_KEY` и `STOCK_RESERVATION_QUEUE`,
+`STOCK_RESERVATION_EXCHANGE`, `STOCK_RESERVATION_ROUTING_KEY`. Очередь резервов по
+умолчанию — `fbs2.orders.stock.reservations`; exchange обеих — `fbs2.orders`, routing
+key совпадает с именем соответствующей очереди. Exchange/routing key используются
+для диагностики: consumers пассивно открывают готовые очереди, bindings не создают.
+Старое имя `RABBITMQ_QUEUE` поддерживается как fallback при отсутствии
+`FBS_DELIVERED_QUEUE`. Неиспользуемая настройка `RABBITMQ_EXCHANGE` удалена.
 
-- Добавлен независимый consumer очереди `EXTERNAL_FBS_QUEUE` (`wms.fbs.external_write_off` по умолчанию), управляемый `EXTERNAL_FBS_CONSUMER_ENABLED`.
-- Standard и external-detected сообщения используют общий `consume_fbs_queue` и `handle_write_off_fbs`.
+## Источники FBS-отгрузок
+
+- Неиспользуемый consumer external FBS и его env-настройки удалены 2026-11-30.
+  RabbitMQ-отгрузки поступают через `FBS_DELIVERED_QUEUE` с источником `standard`.
 - Источник хранится в `wms.fbs_shipments.source`: `standard`, `external_detected` или `http_api`.
+  Исторические `external_detected` записи доступны в журнале и через существующий retry.
 - Добавлен ручной retry позиции: `POST /api/fbs-shipments/items/{item_id}/retry`.
 
 ## Kit operations

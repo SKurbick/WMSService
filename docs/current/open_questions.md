@@ -108,9 +108,8 @@ batch-aware KIZ, account/owner restrictions и KIZ-aware adjustment. C1 их н�
 
 - Подтвердить фактические host/port/credentials восстановленной БД и готовность
   public/WMS schema, данных, прав и локаций перед включением consumers.
-- Нужен ли external FBS в этом production deployment? Очередь
-  wms.fbs.external_write_off отсутствовала при пассивной проверке; профиль
-  оставляет EXTERNAL_FBS_CONSUMER_ENABLED=false.
+- Вопрос external FBS закрыт 2026-11-30: пользователь подтвердил, что очередь
+  не используется; consumer и настройки удалены.
 - Исторический вопрос FBS_VALIDATE_ASSEMBLY_TASKS=false закрыт реализацией
   2026-11-16: параметр более не отключает учёт/идемпотентность `wms.fbs_tasks`.
 
@@ -140,3 +139,11 @@ batch-aware KIZ, account/owner restrictions и KIZ-aware adjustment. C1 их н�
 
 Владелец: интеграция Adapter + WMS domain owner.
 Основание: [runtime-аудит очереди](../audit/adapter_wms_queue_20261119.md).
+
+## Очередь FBS delivered — 2026-11-30
+
+- Перед запуском обновлённого consumer подтвердить, что сообщения
+  `fbs2.orders.delivered.aggregated` соответствуют существующему контракту
+  `list[WriteOffAccordingToFBS]` и предназначены для того же сценария списания,
+  что прежняя `fbs.orders.delivered.fbs.first.aggregated`.
+  При проверке брокера подтверждены только metadata и bindings, payload не читался.

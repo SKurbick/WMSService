@@ -17,7 +17,6 @@ from app.middleware.error_handler import add_exception_handlers
 from app.middleware.logging import add_logging_middleware
 from app.consumer import (
     start_consumer,
-    start_external_fbs_consumer,
     start_kiz_import_consumer,
     start_stock_reservation_consumer,
 )
@@ -62,7 +61,6 @@ async def lifespan(app: FastAPI):
     logger.info("✅ База данных подключена")
 
     consumer_task = None
-    external_fbs_consumer_task = None
     reservation_consumer_task = None
     kiz_import_consumer_task = None
     activation_tasks = []
@@ -72,11 +70,7 @@ async def lifespan(app: FastAPI):
         consumer_task = asyncio.create_task(start_consumer())
         logger.info("✅ FBS RabbitMQ consumer запущен")
 
-    if settings.EXTERNAL_FBS_CONSUMER_ENABLED:
-        external_fbs_consumer_task = asyncio.create_task(start_external_fbs_consumer())
-        logger.info("External FBS RabbitMQ consumer запущен")
-
-    if settings.CONSUMER_ENABLED or settings.EXTERNAL_FBS_CONSUMER_ENABLED:
+    if settings.CONSUMER_ENABLED:
         retry_task = asyncio.create_task(start_retry_worker())
         logger.info("Retry worker запущен")
 
@@ -122,12 +116,6 @@ async def lifespan(app: FastAPI):
         consumer_task.cancel()
         try:
             await consumer_task
-        except asyncio.CancelledError:
-            pass
-    if external_fbs_consumer_task:
-        external_fbs_consumer_task.cancel()
-        try:
-            await external_fbs_consumer_task
         except asyncio.CancelledError:
             pass
     if reservation_consumer_task:

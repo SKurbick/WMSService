@@ -13,7 +13,7 @@ FastAPI-сервис складского учета с адресным хра�
 
 1. Установить зависимости через `poetry install` либо создать `.venv` и выполнить `.venv/bin/pip install -r requirements.txt`.
 2. Создать `.env` на основе `.env.example`. Обязательны `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`.
-3. Если RabbitMQ недоступен, установить `CONSUMER_ENABLED=false`, `EXTERNAL_FBS_CONSUMER_ENABLED=false`, `RESERVATION_CONSUMER_ENABLED=false`.
+3. Если RabbitMQ недоступен, установить `CONSUMER_ENABLED=false`, `RESERVATION_CONSUMER_ENABLED=false`, `KIZ_IMPORT_CONSUMER_ENABLED=false`, `KIZ_ACTIVATION_CONSUMER_ENABLED=false`.
 4. Запустить:
 
    ```bash

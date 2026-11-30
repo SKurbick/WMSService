@@ -89,12 +89,14 @@ async def consume_fbs_queue(*, queue_name: str, source: FbsShipmentSource) -> No
 
 
 async def start_consumer() -> None:
-    await consume_fbs_queue(queue_name=settings.RABBITMQ_QUEUE, source=FbsShipmentSource.STANDARD)
-
-
-async def start_external_fbs_consumer() -> None:
+    logger.info(
+        "FBS delivered consumer | queue=%s | exchange=%s | routing_key=%s",
+        settings.FBS_DELIVERED_QUEUE,
+        settings.FBS_DELIVERED_EXCHANGE,
+        settings.FBS_DELIVERED_ROUTING_KEY,
+    )
     await consume_fbs_queue(
-        queue_name=settings.EXTERNAL_FBS_QUEUE, source=FbsShipmentSource.EXTERNAL_DETECTED
+        queue_name=settings.FBS_DELIVERED_QUEUE, source=FbsShipmentSource.STANDARD
     )
 
 
@@ -106,7 +108,12 @@ async def start_stock_reservation_consumer() -> None:
     """
     queue_name = settings.STOCK_RESERVATION_QUEUE
     stage = "connect"
-    reservation_logger.info("Stock reservation consumer: подключение | queue=%s", queue_name)
+    reservation_logger.info(
+        "Stock reservation consumer: подключение | queue=%s | exchange=%s | routing_key=%s",
+        queue_name,
+        settings.STOCK_RESERVATION_EXCHANGE,
+        settings.STOCK_RESERVATION_ROUTING_KEY,
+    )
 
     try:
         connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)

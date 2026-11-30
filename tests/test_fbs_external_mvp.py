@@ -6,7 +6,7 @@ import pytest
 
 from app.api.v1.endpoints import fbs_shipments as endpoint
 from app import consumer
-from app.consumer import consume_fbs_queue, start_consumer, start_external_fbs_consumer
+from app.consumer import consume_fbs_queue, start_consumer
 from app.core.enums import FbsShipmentSource
 from app.core.exceptions import (
     AssemblyTasksAlreadyProcessedError,
@@ -219,11 +219,9 @@ def test_source_sql_and_atomic_item_update_contract():
     )
 
 
-def test_fbs_consumers_are_thin_adapters_for_distinct_sources():
-    assert "RABBITMQ_QUEUE" in start_consumer.__code__.co_names
+def test_delivered_consumer_uses_standard_source():
+    assert "FBS_DELIVERED_QUEUE" in start_consumer.__code__.co_names
     assert "STANDARD" in start_consumer.__code__.co_names
-    assert "EXTERNAL_FBS_QUEUE" in start_external_fbs_consumer.__code__.co_names
-    assert "EXTERNAL_DETECTED" in start_external_fbs_consumer.__code__.co_names
 
 
 def test_manual_item_retry_route_is_registered_before_dynamic_shipment_route():

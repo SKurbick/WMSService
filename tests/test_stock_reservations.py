@@ -161,7 +161,7 @@ def test_reservation_consumer_uses_separate_queue_from_fbs_consumer():
     fbs_names = start_consumer.__code__.co_names
     reservation_names = start_stock_reservation_consumer.__code__.co_names
 
-    assert "RABBITMQ_QUEUE" in fbs_names
+    assert "FBS_DELIVERED_QUEUE" in fbs_names
     assert "STOCK_RESERVATION_QUEUE" not in fbs_names
     assert "STOCK_RESERVATION_QUEUE" in reservation_names
 

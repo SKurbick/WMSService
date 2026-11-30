@@ -65,7 +65,7 @@ DI находится в `app/api/v1/dependencies.py`.
 
 Consumer:
 
-- читает `settings.RABBITMQ_QUEUE`;
+- читает `settings.FBS_DELIVERED_QUEUE`;
 - сохраняет raw JSON в БД;
 - ACK'ает сообщение после записи raw;
 - валидирует и запускает ФБС-обработчик.
@@ -93,14 +93,18 @@ Retry worker:
 
 В lifespan запускаются независимые consumer-задачи:
 
-- `start_consumer()` для FBS write-off, если `settings.CONSUMER_ENABLED = True`; очередь - `settings.RABBITMQ_QUEUE`;
+- `start_consumer()` для FBS write-off, если `settings.CONSUMER_ENABLED = True`; очередь - `settings.FBS_DELIVERED_QUEUE`;
 - `start_stock_reservation_consumer()` для мягких резервов, если `settings.RESERVATION_CONSUMER_ENABLED = True`; очередь - `settings.STOCK_RESERVATION_QUEUE`.
 
 Reservation consumer использует `passive=True`, поэтому ожидает заранее созданную очередь и не пересоздает её. Если сообщений нет, цикл `async for message in queue` ждет новые сообщения и не обращается к БД.
 
 ## External FBS pipeline (2026-06-14)
 
-Два consumer adapter (`start_consumer`, `start_external_fbs_consumer`) передают одинаковый payload в общий FBS processing flow. Источник задается consumer-ом и хранится на shipment.
+Consumer `start_consumer` передаёт payload из `FBS_DELIVERED_QUEUE` в общий FBS
+processing flow с источником `standard`. Неиспользуемый external FBS consumer
+удалён 2026-11-30. Исторические shipment с источником `external_detected` сохраняются
+и доступны через существующие history/retry flows. Retry worker запускается
+при `CONSUMER_ENABLED=true`.
 
 СЗ регистрируются в `wms.fbs_tasks` при сохранении items. Транзакция одной product
 group включает блокировку реестра, movement, inventory trigger, подтверждение

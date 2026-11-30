@@ -949,3 +949,28 @@ Ship movement и shipped event объединяются только по точ
   read-only проверка подтвердила структуру, valid/ready индекс и права runtime-роли.
 - Обе таблицы пусты на момент проверки. Consumer не включался, env и складские
   данные не изменялись. [Отчёт](../audit/kiz_activation_inbox_migration_20261127.md).
+
+## 2026-11-30 — Явные env-настройки очередей FBS delivered и резервов
+
+- Основная очередь списаний переименована в настройках в `FBS_DELIVERED_QUEUE`;
+  `RABBITMQ_QUEUE` остаётся deprecated fallback. Новое имя имеет приоритет.
+- По read-only проверке брокера используются `fbs2.orders.delivered.aggregated`
+  и `fbs2.orders.stock.reservations`, exchange `fbs2.orders` (direct), routing keys
+  равны именам очередей. Предыдущей delivered.fbs.first.aggregated очереди нет.
+- Для каждого consumer доступны отдельные env-поля QUEUE/EXCHANGE/ROUTING_KEY.
+  Exchange и routing key служат диагностике; consumers по-прежнему открывают
+  очереди пассивно. Неиспользуемое общее поле `RABBITMQ_EXCHANGE` удалено.
+- Изменены локальные `.env` и `.env.production.host`, пример конфигурации и тесты.
+  Production-сервис не перезапускался, сообщения не извлекались, формат новой
+  delivered очереди в рамках этой настройки не проверялся. Миграция БД не нужна.
+
+## 2026-11-30 — Удалён неиспользуемый external FBS consumer
+
+- По запросу пользователя удалены `EXTERNAL_FBS_QUEUE`,
+  `EXTERNAL_FBS_CONSUMER_ENABLED`, функция подключения к очереди и управление её
+  фоновой задачей в lifespan. Локальные env-файлы и пример очищены от этих настроек.
+- Retry worker запускается при `CONSUMER_ENABLED=true`, как основной FBS consumer.
+  Исторический source `external_detected`, фильтры журнала, данные и повторная
+  обработка сохранённых отгрузок остаются доступными.
+- HTTP endpoints, бизнес-логика списаний, таблицы и bindings брокера не меняются.
+  Миграция не требуется; production-сервис не перезапускался.

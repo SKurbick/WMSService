@@ -1,6 +1,7 @@
 """Конфигурация приложения"""
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field
 from typing import Literal, Optional
 
 
@@ -31,17 +32,22 @@ class Settings(BaseSettings):
 
     # RabbitMQ
     RABBITMQ_URL: str = "amqp://guest:guest@localhost:5672/"
-    RABBITMQ_QUEUE: str = "wms.fbs.write_off"
-    EXTERNAL_FBS_QUEUE: str = "wms.fbs.external_write_off"
-    STOCK_RESERVATION_QUEUE: str = "wms.stock.reservations"
+    FBS_DELIVERED_QUEUE: str = Field(
+        default="fbs2.orders.delivered.aggregated",
+        validation_alias=AliasChoices("FBS_DELIVERED_QUEUE", "RABBITMQ_QUEUE"),
+    )
+    # Diagnostic values; queue bindings are managed on the broker.
+    FBS_DELIVERED_EXCHANGE: str = "fbs2.orders"
+    FBS_DELIVERED_ROUTING_KEY: str = "fbs2.orders.delivered.aggregated"
+    STOCK_RESERVATION_QUEUE: str = "fbs2.orders.stock.reservations"
+    STOCK_RESERVATION_EXCHANGE: str = "fbs2.orders"
+    STOCK_RESERVATION_ROUTING_KEY: str = "fbs2.orders.stock.reservations"
     KIZ_IMPORT_QUEUE: str = "adapter.wms"
-    RABBITMQ_EXCHANGE: str = "orders"
     # Diagnostic settings; the consumer opens the existing queue passively.
     KIZ_IMPORT_EXCHANGE: str = "adapter.events"
     KIZ_IMPORT_ROUTING_KEY: str = "events.*"
     KIZ_IMPORT_RECEIPT_LOCATION_CODE: str = "PUSHKINO-ПРИЁМКА"
     CONSUMER_ENABLED: bool = True
-    EXTERNAL_FBS_CONSUMER_ENABLED: bool = False
     RESERVATION_CONSUMER_ENABLED: bool = True
     KIZ_IMPORT_CONSUMER_ENABLED: bool = False
     # Configure real topology before enabling. This consumer never creates bindings.
