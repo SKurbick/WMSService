@@ -75,3 +75,6 @@ kiz_steps_tests.md
 
 # Локальный отчёт о разовой коррекции и списании КИЗов.
 /docs/audit/wild188901_corrections_retry_20261025.md
+
+# Разовый payload ручной проверки импорта КИЗов.
+/docs/audit/test_kiz_20261123.json

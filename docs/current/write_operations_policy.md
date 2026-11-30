@@ -15,6 +15,11 @@
 
 ## Общие правила
 
+Внешняя активация с необязательной упаковкой выполняется через caller-owned
+transaction methods существующих activation/fill сервисов. Она не создаёт receive,
+не регистрирует контейнеры и не обходит authorization/ledger guards. Inbox outcome
+applied и бизнес-результат фиксируются вместе со складскими изменениями; ACK после commit.
+
 1. `wms.inventory` нельзя менять напрямую из API/service layer, кроме явно выделенного системного пересчета.
 2. Нормальный способ менять остатки - insert в `wms.movements`.
 3. `wms.inventory` должен обновляться существующим trigger flow: `INSERT INTO wms.movements` -> `trg_update_inventory_from_movement` -> `wms.update_inventory_from_movement()`.

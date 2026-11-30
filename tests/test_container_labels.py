@@ -124,6 +124,18 @@ def test_pdf_physical_size_readable_text_and_decodable_qr(first, last):
             assert page.rect.height == pytest.approx(40 * 72 / 25.4, abs=0.01)
             code = f"C-{number:08d}"
             assert page.get_text().strip() == code
+            # Check physical ink bounds rather than just the PDF page dimensions.
+            qr_bounds = page.get_drawings()[0]["rect"]
+            assert tuple(qr_bounds) == pytest.approx(
+                tuple(value * 72 / 25.4 for value in (1, 1, 39, 39)), abs=0.01,
+            )
+            line = page.get_text("dict")["blocks"][0]["lines"][0]
+            assert line["dir"] == pytest.approx((0, -1))  # Bottom to top.
+            span = line["spans"][0]
+            assert span["size"] > 19
+            text_bounds = fitz.Rect(span["bbox"])
+            assert text_bounds.x0 > qr_bounds.x1
+            assert page.rect.contains(text_bounds)
             # Decode at actual supported thermal printer resolutions.
             for dpi in (203, 300):
                 pix = page.get_pixmap(dpi=dpi)

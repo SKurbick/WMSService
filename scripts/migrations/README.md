@@ -294,3 +294,22 @@ containers; необходимые привилегии проверяет вл�
 Откат приложения возможен с сохранением таблиц; удаление счётчика/выпусков приведёт
 к риску повторной выдачи уже напечатанных номеров и не является безопасным rollback.
 Production apply агентом не выполнялся. [Контракт](../../docs/flows/container_labels.md).
+
+## Внешняя активация с необязательной упаковкой — 2026-11-24
+
+Применить `20261124_add_kiz_activation_inbox.sql` один раз после KIZ activation
+(20261001) и container C1 (20260918), до включения нового consumer.
+Миграция в транзакции создаёт `wms.kiz_activation_requests`,
+`wms.kiz_activation_messages`, их identity sequences и индекс pending.
+Она не меняет функции/триггеры, не создаёт контейнеры, КИЗы или приход.
+
+Runtime роли предоставить SELECT/INSERT/UPDATE новых таблиц и USAGE их identity
+sequences, плюс действующие разрешения activation/fill. Имя роли задаёт DB owner.
+Проверка: применена миграция, заполнена реальная KIZ_ACTIVATION_QUEUE, проверен
+контракт сообщения, затем включить KIZ_ACTIVATION_CONSUMER_ENABLED. Exchange/routing
+настраиваются на брокере; consumer использует passive queue.
+При откате приложения выключить consumer/worker и сохранить таблицы, чтобы не
+потерять pending и ключи выполненных операций.
+На production `vector_db` миграция применена 2026-11-27; структура, индекс и права
+проверены. [Отчёт](../../docs/audit/kiz_activation_inbox_migration_20261127.md).
+[Контракт](../../docs/flows/kiz_activation_queue.md).

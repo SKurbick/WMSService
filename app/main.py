@@ -22,6 +22,7 @@ from app.consumer import (
     start_stock_reservation_consumer,
 )
 from app.retry_worker import start_retry_worker
+from app.activation_consumer import start_activation_consumer, start_activation_retry_worker
 
 # Настройка логирования
 logging.basicConfig(
@@ -53,6 +54,8 @@ def _log_background_task_completion(task: asyncio.Task, *, task_name: str) -> No
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.KIZ_ACTIVATION_CONSUMER_ENABLED and not settings.KIZ_ACTIVATION_QUEUE.strip():
+        raise ValueError("Configure KIZ_ACTIVATION_QUEUE before enabling activation consumer")
     logger.info("🚀 Запуск WMS Service...")
     logger.info(f"📊 Подключение к БД: {settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}")
     await get_db_pool()
@@ -62,6 +65,7 @@ async def lifespan(app: FastAPI):
     external_fbs_consumer_task = None
     reservation_consumer_task = None
     kiz_import_consumer_task = None
+    activation_tasks = []
     retry_task = None
 
     if settings.CONSUMER_ENABLED:
@@ -98,9 +102,22 @@ async def lifespan(app: FastAPI):
         )
         logger.info("KIZ import RabbitMQ consumer запланирован | task=%s", task_name)
 
+    if settings.KIZ_ACTIVATION_CONSUMER_ENABLED:
+        for task_name, start in (
+            ("kiz-activation-consumer", start_activation_consumer),
+            ("kiz-activation-retry", start_activation_retry_worker),
+        ):
+            task = asyncio.create_task(start(), name=task_name)
+            task.add_done_callback(partial(_log_background_task_completion, task_name=task_name))
+            activation_tasks.append(task)
+
     yield
 
     logger.info("🛑 Остановка WMS Service...")
+    for task in activation_tasks:
+        task.cancel()
+    if activation_tasks:
+        await asyncio.gather(*activation_tasks, return_exceptions=True)
     if consumer_task:
         consumer_task.cancel()
         try:

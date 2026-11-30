@@ -168,6 +168,13 @@ Registration не проверяет unidentified physical capacity и receipt q
 
 ## KIZ activation
 
+Внешняя активация с упаковкой: [контракт](../flows/kiz_activation_queue.md).
+Отдельные `app/activation_consumer.py` и retry worker используют durable inbox
+`kiz_activation_messages` и реестр `kiz_activation_requests`. Общая операция
+вызывает `activate_in_transaction` и `fill_in_transaction` на одном соединении.
+HTTP методы сохраняют собственные transaction wrappers; stock receive не добавлен.
+Consumer включается отдельным флагом; новая очередь не использует adapter.wms.
+
 Activation использует endpoint/schema/service/repository/query boundary и одну asyncpg
 transaction. Сначала сериализуется запись общего KIZ operation ledger, затем KIZ rows блокируются
 по sorted codes. Для каждого `(location, product)` берутся advisory lock и exact loose

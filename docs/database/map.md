@@ -6,6 +6,13 @@
 
 ## Схемы, типы, views
 
+Дополнение 2026-11-24: `20261124_add_kiz_activation_inbox.sql` добавляет
+`wms.kiz_activation_requests` (уникальные source_system/external_operation_id,
+fingerprint, исходный нормализованный запрос и сохранённый результат) и
+`wms.kiz_activation_messages` (raw bytes, transport metadata, pending/applied/rejected,
+attempts, next_attempt_at, ошибки, результат, FK на request). Индекс pending нужен
+для конкурентной обработки через SKIP LOCKED. Приход/контейнеры миграция не создаёт.
+
 Дополнение 2026-11-20 (репозиторная миграция; production apply не проверялся):
 `20261120_add_container_labels.sql` добавляет `wms.container_label_counter`
 (`singleton`, `last_number`) и `wms.container_label_batches`

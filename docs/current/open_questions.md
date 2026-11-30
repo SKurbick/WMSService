@@ -47,6 +47,16 @@ issue tracker не назначены.
 | KIZ-04 | open | Как должны выполняться activation непосредственно в container и последующие transfer/shipment active KIZ? | Product + WMS owner | Намеренно вне loose-only activation scope |
 ## FBS KIZ Stage 2
 
+## Внешняя активация КИЗ — 2026-11-24
+
+- `open` (Integration owner): перед включением consumer согласовать реальные
+  KIZ_ACTIVATION_QUEUE/EXCHANGE/ROUTING_KEY и настройки bindings на брокере.
+  По запросу пользователя оставлены пустыми, consumer выключен. До включения
+  проверить реальное сообщение на [согласованный контракт](../flows/kiz_activation_queue.md).
+- `answered`: приход не объединяется с активацией. Контейнеры создаются заранее;
+  входное сообщение содержит items с product_id/quantity/kiz_codes и необязательный
+  containers без container_type. Quantity — контроль числа кодов, не приход.
+
 ## Проверки после объединения веток — 2026-10-20
 
 - Конкурентные assignment и explicit transfer/ship могут образовывать deadlock из-за
@@ -80,7 +90,9 @@ B1 определяет warehouse как корневой ancestor `locations.pa
 2. Нужно ли kit assembly/disassembly внутри контейнера?
 3. Нужно ли re-sorting внутри контейнера?
 4. Нужен ли receipt directly into container?
-5. Нужны ли nested containers?
+5. **Answered, 2026-11-29:** вложенность нужна, глубина произвольная, прямой товар
+   вместе с детьми разрешён. Детальные правила статусов, распаковки, типов и API
+   требуют согласования: [ТЗ и открытые вопросы Q-01…Q-08](../proposals/container_nesting_spec.md#13-открытые-вопросы).
 6. Нужен ли generic movement endpoint как public API после миграции всех consumers?
 7. Когда runtime приложение переводится с superuser на ограниченную DB role?
 8. Нужны ли account/owner restrictions для container contents?

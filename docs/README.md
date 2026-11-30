@@ -19,6 +19,11 @@
 
 ## Production schema audit
 
+Для разработки фронтенда: [КИЗ и контейнеры — порядок реализации экранов,
+жизненный путь и примеры запросов](flows/kiz_frontend_guide.md).
+
+[Контейнеры и товары без КИЗов — короткая памятка с запросами и просмотрами](flows/container_unmarked_frontend_guide.md).
+
 **Production-схема уже получена и проверена 2026-08-08.** Итоги находятся в [`database/production_schema_audit_2026-08-08.md`](database/production_schema_audit_2026-08-08.md).
 
 Исходные read-only артефакты сохранены отдельно:
@@ -51,6 +56,11 @@
 - [`../scripts/migrations/README.md`](../scripts/migrations/README.md) — порядок применения миграций.
 
 ## Активные предложения
+
+- [ТЗ: произвольная вложенность контейнеров](proposals/container_nesting_spec.md) — согласованные правила, влияние на учёт/API, сценарии и открытые вопросы.
+
+Реализованный интеграционный сценарий: [активация КИЗов из очереди и необязательная
+упаковка в существующие контейнеры](flows/kiz_activation_queue.md).
 
 - [`proposals/fbs_task_results_read_model.md`](proposals/fbs_task_results_read_model.md) — клиентская read-only модель результата FBS по каждому СЗ.
 - [`proposals/fbs_task_level_processing_spec.md`](proposals/fbs_task_level_processing_spec.md) — ТЗ на task-level обработку смешанных FBS payload с обратной совместимостью.

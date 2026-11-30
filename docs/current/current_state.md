@@ -244,6 +244,11 @@ replay. Частичный результат хранится как applied с
 
 ## KIZ activation
 
+Добавлен выключенный по умолчанию consumer внешней активации с необязательной
+упаковкой в существующие контейнеры. Приход остаётся отдельным процессом.
+Настройки очереди/exchange/routing оставлены пустыми; требуется миграция
+`20261124_add_kiz_activation_inbox.sql`. [Запуск и контракт](../flows/kiz_activation_queue.md).
+
 `POST /api/kiz/activate` явно подтверждает физически отсканированные registered KIZ в
 active loose-локации. Переход `registered -> active` назначает `location_id`,
 создаёт event `activated`, но не создаёт movement и не меняет inventory. Batch атомарен,

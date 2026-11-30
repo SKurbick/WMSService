@@ -24,6 +24,12 @@
 
 ## Inventory/movements
 
+- Внешняя активация с упаковкой не создаёт receive и не увеличивает суммарное
+  physical quantity. Activation/events, все controlled fills и успешный результат
+  запроса фиксируются одной транзакцией; ошибка любого fill откатывает весь состав.
+- Внешний ключ source_system/external_operation_id резервирует неизменный intent;
+  повторы успешного запроса возвращают сохранённый результат без новых движений.
+
 - `movements` должен быть достаточным источником для восстановления `inventory`.
 - Insert в `movements` должен быть нормальным способом менять остатки.
 - `to_location_id` увеличивает inventory; `from_location_id` уменьшает inventory.
