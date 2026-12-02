@@ -133,7 +133,8 @@ UPDATE wms.containers c
 SET status=CASE WHEN EXISTS (
         SELECT 1 FROM wms.container_contents cc
         WHERE cc.container_id=c.container_id AND cc.status='active'
-    ) THEN 'open' ELSE 'empty' END,
+    ) OR EXISTS (SELECT 1 FROM wms.containers ch WHERE ch.parent_container_id=c.container_id)
+      THEN 'open' ELSE 'empty' END,
     updated_at=now()
 WHERE c.container_id=$1
 RETURNING status

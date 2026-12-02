@@ -1,4 +1,10 @@
-"""Atomic idempotent fill of a flat container from loose stock."""
+"""Atomic idempotent fill of a container from loose stock."""
+
+from app.core.services.container_hierarchy import (
+    lock_hierarchy,
+    check_access,
+    bounded_container_operation,
+)
 
 from collections import defaultdict
 from decimal import Decimal
@@ -43,6 +49,7 @@ class ContainerFillService:
     def _scope_key(item):
         return item.product_id, item.batch_number or ""
 
+    @bounded_container_operation
     async def fill(self, data):
         async with self.repository.pool.acquire() as conn:
             async with conn.transaction(isolation="read_committed"):
@@ -52,6 +59,7 @@ class ContainerFillService:
         """Fill using a caller-owned transaction; retain existing operation guards."""
         if not conn.is_in_transaction():
             raise RuntimeError("Container fill requires an open transaction")
+        await lock_hierarchy(conn, [data.container_id])
         acquired = await self.idempotency.acquire(conn, data=data, intent=self._intent(data))
         if acquired.disposition is ContainerOperationDisposition.REPLAY:
             return ContainerFillResponse.model_validate(acquired.operation["result_payload"])
@@ -64,14 +72,7 @@ class ContainerFillService:
         if container is None:
             raise ContainerNotFoundError(f"Контейнер с ID {data.container_id} не найден")
         container = dict(container)
-        if container["parent_container_id"] is not None or container["location_id"] is None:
-            raise ContainerOperationConflictError(
-                "Fill разрешён только для flat container с direct location"
-            )
-        if container["status"] not in {"empty", "open"}:
-            raise ContainerOperationConflictError(
-                f"Fill запрещён для container status '{container['status']}'"
-            )
+        await check_access(conn, data.container_id)
         await self._checkpoint("after_container_lock")
 
         product_ids = sorted({item.product_id for item in items})
@@ -122,11 +123,11 @@ class ContainerFillService:
             )
             if state["contained_quantity"] != state["content_quantity"]:
                 raise ContainerOperationConflictError(
-                    "Container contents и contained inventory расходятся"
+                    "Состав контейнера расходится с учтённым остатком"
                 )
             if state["loose_quantity"] < requested[key]:
                 raise ContainerOperationConflictError(
-                    f"Недостаточно loose stock для товара '{item.product_id}'"
+                    f"Недостаточно товара в россыпи для товара '{item.product_id}'"
                 )
             before_totals[key] = state["loose_quantity"] + state["contained_quantity"]
 
@@ -156,7 +157,7 @@ class ContainerFillService:
             unidentified_needed = requested[key] - Decimal(selected_count)
             if state["loose_quantity"] - Decimal(identified) < unidentified_needed:
                 raise KizConflictError(
-                    f"Недостаточно unidentified loose stock для товара '{item.product_id}'",
+                    f"Недостаточно товара без КИЗов в россыпи для товара '{item.product_id}'",
                     error_code="INSUFFICIENT_UNIDENTIFIED_QUANTITY",
                 )
         for item in items:
@@ -244,10 +245,12 @@ class ContainerFillService:
             )
             if state["contained_quantity"] != state["content_quantity"]:
                 raise ContainerOperationConflictError(
-                    "Итоговый container contents invariant нарушен"
+                    "Итоговый состав контейнера не соответствует остатку"
                 )
             if state["loose_quantity"] + state["contained_quantity"] != before_totals[key]:
-                raise ContainerOperationConflictError("Итоговый conservation invariant нарушен")
+                raise ContainerOperationConflictError(
+                    "Нарушена сохранность общего количества товара"
+                )
             loose_identified = await self.repository.count_active_loose_kiz(
                 conn, item.product_id, location_id
             )
@@ -260,7 +263,7 @@ class ContainerFillService:
                 or Decimal(contained_identified) > state["content_quantity"]
             ):
                 raise KizConflictError(
-                    "Итоговый KIZ/physical invariant нарушен",
+                    "Количество активных КИЗов превышает физический остаток",
                     error_code="KIZ_PHYSICAL_INTEGRITY_CONFLICT",
                 )
 

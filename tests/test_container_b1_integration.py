@@ -224,8 +224,11 @@ async def test_all_container_statuses_round_trip_through_api(
     container_id = created.json()["container_id"]
     updated = await container_b1_client.patch(
         f"/api/containers/{container_id}/status",
-        json={"status": container_status},
+        json={"status": container_status, "author": "test", "reason": "Явное изменение статуса"},
     )
+    if container_status == "open":
+        assert updated.status_code == 409  # Empty container has no goods or children.
+        return
     assert updated.status_code == 200, updated.text
     assert updated.json()["status"] == container_status
 

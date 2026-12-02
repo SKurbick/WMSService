@@ -182,6 +182,15 @@ class ContainerMoveResponse(BaseModel):
     to_location_code: str
     items: list[ContainerMoveResultItem]
 
+    moved_containers: list[dict] = Field(
+        default_factory=list,
+        description="Снимок потомков (без выбранного корня): container_id, qr_code, parent_container_id, operation_id, items с прямым товаром каждого узла",
+    )
+    root_operation_id: int | None = Field(None, description="Общая операция перемещения дерева")
+    parent_container_id_at_operation: int | None = Field(
+        None, description="Родитель в момент перемещения"
+    )
+
 
 class ContainerUnpackAllRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -209,6 +218,8 @@ class ContainerUnpackAllResponse(BaseModel):
     external_operation_id: str
     container_id: int
     container_qr_code: str
-    container_status: Literal["empty"]
+    container_status: Literal["empty", "open"] = Field(
+        description="open, если после выгрузки прямого товара остались дети; иначе empty"
+    )
     location_code: str
     items: list[ContainerUnpackAllResultItem]

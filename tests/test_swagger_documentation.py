@@ -23,7 +23,14 @@ from app.core.schemas.kiz_operations import (
     KizTransferRequest,
     KizTransferResponse,
 )
-from app.core.schemas.container_operations import ContainerFillRequest, ContainerFillResponse
+from app.core.schemas.container import ContainerResponse, ContainerStatusUpdate
+from app.core.schemas.container_operations import (
+    ContainerFillRequest,
+    ContainerFillResponse,
+    ContainerExtractResponse,
+    ContainerMoveResponse,
+    ContainerUnpackAllResponse,
+)
 from app.core.schemas.movement import MovementBulkCreateResponse, MovementCreate
 from app.core.schemas.system import RecalculateInventoryResponse, RecalculateInventoryRequest
 from app.main import app
@@ -43,6 +50,9 @@ from app.main import app
         ("/api/kiz-operations/ship", "post", "201", KizShipResponse),
         ("/api/kiz-history", "get", "200", KizHistory),
         ("/api/container-operations/fill", "post", "201", ContainerFillResponse),
+        ("/api/container-operations/extract", "post", "201", ContainerExtractResponse),
+        ("/api/container-operations/move", "post", "201", ContainerMoveResponse),
+        ("/api/containers/{qr_code}", "get", "200", ContainerResponse),
         ("/api/movements", "post", "201", MovementBulkCreateResponse),
         ("/api/system/recalculate-inventory", "post", "200", RecalculateInventoryResponse),
     ],
@@ -82,6 +92,39 @@ def test_request_examples_match_real_models():
         RecalculateInventoryRequest.model_validate(item)
 
 
+def test_container_nesting_examples_and_required_status_fields():
+    schema = app.openapi()
+    paths = schema["paths"]
+    examples = paths["/api/container-operations/unpack-all"]["post"]["responses"]["201"]["content"][
+        "application/json"
+    ]["examples"]
+    statuses = {
+        ContainerUnpackAllResponse.model_validate(example["value"]).container_status
+        for example in examples.values()
+    }
+    assert statuses == {"empty", "open"}
+
+    move = ContainerMoveResponse.model_validate(
+        paths["/api/container-operations/move"]["post"]["responses"]["201"]["content"][
+            "application/json"
+        ]["example"]
+    )
+    assert move.root_operation_id == move.operation_id
+    assert move.moved_containers
+    assert all(node["container_id"] != move.container_id for node in move.moved_containers)
+
+    status_examples = paths["/api/containers/{container_id}/status"]["patch"]["requestBody"][
+        "content"
+    ]["application/json"]["examples"]
+    for example in status_examples.values():
+        ContainerStatusUpdate.model_validate(example["value"])
+    assert set(schema["components"]["schemas"]["ContainerStatusUpdate"]["required"]) == {
+        "status",
+        "author",
+        "reason",
+    }
+
+
 def test_all_operation_summaries_are_russian_and_kiz_parameters_explained():
     schema = app.openapi()
     for path, methods in schema["paths"].items():
@@ -115,7 +158,11 @@ def test_kiz_endpoints_document_errors_and_current_holder_semantics():
             continue
         for operation in methods.values():
             expected = {"200", "500"} if path == "/api/kiz-import/integrity" else {"422", "500"}
-            if path not in {"/api/kiz-import/messages", "/api/kiz-import/integrity", "/api/kiz-reports/summary"}:
+            if path not in {
+                "/api/kiz-import/messages",
+                "/api/kiz-import/integrity",
+                "/api/kiz-reports/summary",
+            }:
                 expected.add("404")
             assert expected <= operation["responses"].keys(), path
             for response in operation["responses"].values():

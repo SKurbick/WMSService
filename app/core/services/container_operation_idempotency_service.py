@@ -62,7 +62,7 @@ class ContainerOperationIdempotencyService:
             normalize_codes=False,
         ):
             raise ContainerOperationIdempotencyConflictError(
-                "Idempotency key уже зарегистрирован для другого container operation intent",
+                "Ключ повтора уже использован для операции с другими параметрами",
                 operation_id=operation["operation_id"],
             )
         if operation["result_payload"] is None:

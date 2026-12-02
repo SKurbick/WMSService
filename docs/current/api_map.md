@@ -412,7 +412,7 @@ Request/response enum совпадает с DB: status `empty/open/sealed/blocke
 ## Container Stage 3B B2.2
 
 - `POST /api/container-operations/extract` — additive idempotent partial/full
-  container-to-loose extract для `open` flat container.
+  container-to-loose extract для открытого контейнера, включая вложенный.
 - Request использует stable `container_id`, exact product/batch и Decimal quantity;
   destination всегда равен direct `container.location_id`.
 - `201` используется для new и exact replay; response содержит итоговый
@@ -429,7 +429,7 @@ Request/response enum совпадает с DB: status `empty/open/sealed/blocke
   items формируются сервером и содержат два movement refs на scope.
 - `201`: new/exact replay; `404`: container/destination отсутствует; `409`: status,
   warehouse, projection, concurrency или idempotency conflict; `422`: malformed request.
-- Legacy move/unpack URLs и их public contracts не изменены.
+- Перемещение работает для корня целого дерева; товарная распаковка сохраняет детей.
 
 ## Container Stage 3B B4 Final
 
@@ -452,3 +452,27 @@ Request/response enum совпадает с DB: status `empty/open/sealed/blocke
 - `GET /api/kiz/stock-summary` требует ровно один loose/container holder scope.
 - `GET /api/kiz-history` группирует paired legs container operation в logical item.
 - `GET /api/system/kiz-integrity` проверяет loose и contained holder/quantity scopes.
+
+
+## Вложенные контейнеры — 2026-12-01
+
+- `POST /api/container-operations/attach` — вложить самостоятельный контейнер.
+- `POST /api/container-operations/detach` — снять с ожидаемого родителя.
+- `POST /api/container-operations/detach-all` — снять непосредственных детей.
+- `POST /api/container-operations/reparent` — атомарно сменить родителя.
+- `POST /api/container-operations/status` — явная смена статуса с автором,
+  причиной и ключом повтора, включая открытие/разблокировку.
+- `GET /api/container-trees/location/{location_id}` — корни или все контейнеры
+  на адресе; roots_only, after, limit (1–500).
+- `GET /api/container-trees/{container_id}/{view}` — view принимает tree,
+  children, contents, summary, parents, availability, history. Для children/parents/history:
+  after/limit; для availability: необязательный parent_id для проверки пары.
+- Карточка QR дополнена location_id, root_container_id/root_qr_code, children.
+- PATCH статуса требует author/reason и проходит тот же аудит; для устойчивых
+  повторов предпочтителен POST статуса с external_operation_id.
+- Fill/extract/распаковка проверяют всех предков. Move доступен только корню,
+  атомарно переносит всё поддерево и возвращает moved_containers (потомки),
+  root_operation_id, parent_container_id_at_operation. Поле items по-прежнему
+  содержит только прямой товар выбранного узла.
+- Контракт очереди items/containers сохраняется; упаковка во вложенный узел разрешена.
+- [Руководство фронту по дереву и запросам](../flows/container_nesting_frontend_guide.md).

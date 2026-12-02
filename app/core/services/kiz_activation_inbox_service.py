@@ -1,5 +1,11 @@
 """Activate existing stock and optionally pack it in one transaction. Never receive."""
 
+from app.core.services.container_hierarchy import (
+    lock_hierarchy,
+    check_access,
+    bounded_container_operation,
+)
+
 import hashlib
 import json
 from collections import defaultdict
@@ -7,7 +13,11 @@ from collections import defaultdict
 import asyncpg
 from pydantic import ValidationError
 
-from app.core.exceptions import DomainException, KizActivationNotFoundError
+from app.core.exceptions import (
+    DomainException,
+    KizActivationNotFoundError,
+    ContainerOperationTimeoutError,
+)
 from app.core.schemas.container_operations import ContainerFillRequest
 from app.core.schemas.kiz_activation import KizActivationRequest
 from app.core.schemas.kiz_activation_message import KizActivationMessage
@@ -96,6 +106,8 @@ class KizActivationInboxService:
                         str(error),
                         None,
                     )
+                except ContainerOperationTimeoutError as error:
+                    status, code, detail, result = "pending", "CONTAINER_TIMEOUT", str(error), None
                 except DomainException as error:
                     status, code, detail, result = (
                         "rejected",
@@ -104,12 +116,12 @@ class KizActivationInboxService:
                         None,
                     )
                 except asyncpg.PostgresError as error:
-                    if error.sqlstate not in {"40001", "40P01", "55P03", "23505"}:
+                    if error.sqlstate not in {"40001", "40P01", "55P03", "23505", "57014"}:
                         raise
                     status, code, detail, result = (
                         "pending",
                         "ACTIVATION_CONCURRENT_CONFLICT",
-                        str(error),
+                        "Конкурентное изменение или превышение времени операции. Запрос будет повторён",
                         None,
                     )
                 else:
@@ -131,7 +143,20 @@ class KizActivationInboxService:
                     "result": result,
                 }
 
+    @bounded_container_operation
     async def _apply(self, conn, data, request_id):
+        # Acquire all roots in one order before location/container/stock locks.
+        await lock_hierarchy(conn)
+        ids = await conn.fetch(
+            "SELECT container_id FROM wms.containers WHERE qr_code=ANY($1::varchar[])",
+            [item.qr_code for item in data.containers],
+        )
+        if len(ids) != len({item.qr_code for item in data.containers}):
+            # Do not acquire a newly registered root after location/stock locks.
+            raise ActivationMessageError(
+                "CONTAINER_NOT_FOUND", "Контейнер ещё не зарегистрирован", pending=True
+            )
+        await lock_hierarchy(conn, [row["container_id"] for row in ids])
         location = await self.activation.repository.lock_location(conn, data.location_code)
         if location is None:
             raise ActivationMessageError(
@@ -146,11 +171,7 @@ class KizActivationInboxService:
                     "Контейнер ещё не зарегистрирован",
                     pending=True,
                 )
-            if row["status"] not in {"empty", "open"} or row["parent_container_id"] is not None:
-                raise ActivationMessageError(
-                    "CONTAINER_NOT_FILLABLE",
-                    "Контейнер должен быть пустым/открытым и без родительского контейнера",
-                )
+            await check_access(conn, row["container_id"])
             containers.append((allocation, row))
 
         for _, container in containers:

@@ -1,7 +1,8 @@
 """Pydantic схемы для контейнеров"""
 
 from typing import Optional, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from app.core.schemas.container_operations import _text
 from datetime import datetime
 from app.core.enums import ContainerStatus, ContainerType
 
@@ -62,6 +63,12 @@ class ContainerResponse(BaseModel):
     zone_type: Optional[str] = Field(None, description="Тип зоны")
     parent_container_id: Optional[int] = Field(None, description="ID родительского контейнера")
     parent_qr_code: Optional[str] = Field(None, description="QR-код родительского контейнера")
+    location_id: int = Field(description="ID текущего адреса")
+    root_container_id: int = Field(description="ID корня дерева")
+    root_qr_code: str = Field(description="QR корня дерева")
+    children: list[dict] = Field(
+        default_factory=list, description="Непосредственные дочерние контейнеры с ID и QR"
+    )
     metadata: Optional[dict] = Field(None, description="Метаданные")
     created_at: datetime = Field(..., description="Дата создания")
     updated_at: datetime = Field(..., description="Дата обновления")
@@ -75,6 +82,9 @@ class ContainerStatusUpdate(BaseModel):
     """Схема для обновления статуса контейнера"""
 
     status: ContainerStatus = Field(..., description="Новый статус")
+    author: str = Field(..., min_length=1, max_length=100, description="Автор изменения статуса")
+    reason: str = Field(..., min_length=1, max_length=200, description="Причина изменения статуса")
+    _validate_text = field_validator("author", "reason")(_text)
 
 
 class ContainerStatusUpdateResponse(BaseModel):

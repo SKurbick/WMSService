@@ -1,4 +1,10 @@
-"""Atomic idempotent extraction from a flat container into loose stock."""
+"""Atomic idempotent extraction from a container into loose stock."""
+
+from app.core.services.container_hierarchy import (
+    lock_hierarchy,
+    check_access,
+    bounded_container_operation,
+)
 
 from decimal import Decimal
 
@@ -42,9 +48,11 @@ class ContainerExtractService:
     def _scope_key(item):
         return item.product_id, item.batch_number is not None, item.batch_number or ""
 
+    @bounded_container_operation
     async def extract(self, data):
         async with self.repository.pool.acquire() as conn:
             async with conn.transaction(isolation="read_committed"):
+                await lock_hierarchy(conn, [data.container_id])
                 acquired = await self.idempotency.acquire(
                     conn, data=data, intent=self._intent(data)
                 )
@@ -61,13 +69,10 @@ class ContainerExtractService:
                 if container is None:
                     raise ContainerNotFoundError(f"Контейнер с ID {data.container_id} не найден")
                 container = dict(container)
-                if container["parent_container_id"] is not None or container["location_id"] is None:
-                    raise ContainerOperationConflictError(
-                        "Extract разрешён только для flat container с direct location"
-                    )
+                await check_access(conn, data.container_id)
                 if container["status"] != "open":
                     raise ContainerOperationConflictError(
-                        f"Extract запрещён для container status '{container['status']}'"
+                        "Извлечение доступно только для открытого контейнера"
                     )
                 await self._checkpoint("after_container_lock")
 
@@ -126,11 +131,11 @@ class ContainerExtractService:
                     )
                     if state["contained_quantity"] != state["content_quantity"]:
                         raise ContainerOperationConflictError(
-                            "Container contents и contained inventory расходятся"
+                            "Состав контейнера расходится с учтённым остатком"
                         )
                     if state["contained_quantity"] < requested[key]:
                         raise ContainerOperationConflictError(
-                            f"Недостаточно contained stock для товара '{item.product_id}'"
+                            f"Недостаточно товара в контейнере для товара '{item.product_id}'"
                         )
                     identified = await self.repository.count_active_container_kiz(
                         conn, item.product_id, data.container_id
@@ -140,7 +145,7 @@ class ContainerExtractService:
                     )
                     if state["contained_quantity"] - Decimal(identified) < unidentified_needed:
                         raise KizConflictError(
-                            f"Недостаточно unidentified contained stock для товара '{item.product_id}'",
+                            f"Недостаточно товара без КИЗов в контейнере для товара '{item.product_id}'",
                             error_code="INSUFFICIENT_UNIDENTIFIED_QUANTITY",
                         )
                     before_totals[key] = state["loose_quantity"] + state["contained_quantity"]
@@ -199,7 +204,7 @@ class ContainerExtractService:
                     )
                     if content is None:
                         raise ContainerOperationConflictError(
-                            f"Active content scope для товара '{item.product_id}' изменился"
+                            f"Активный остаток в контейнере для товара '{item.product_id}' изменился"
                         )
                     await self._checkpoint("after_contents_update")
                     result_items.append(
@@ -234,15 +239,15 @@ class ContainerExtractService:
                     )
                     if state["contained_quantity"] != state["content_quantity"]:
                         raise ContainerOperationConflictError(
-                            "Итоговый container contents invariant нарушен"
+                            "Итоговый состав контейнера не соответствует остатку"
                         )
                     if state["loose_quantity"] + state["contained_quantity"] != before_totals[key]:
                         raise ContainerOperationConflictError(
-                            "Итоговый conservation invariant нарушен"
+                            "Нарушена сохранность общего количества товара"
                         )
                     if state["contained_quantity"] < Decimal(0):
                         raise ContainerOperationConflictError(
-                            "Итоговый contained stock не может быть отрицательным"
+                            "Итоговый остаток в контейнере не может быть отрицательным"
                         )
                     loose_identified = await self.repository.count_active_loose_kiz(
                         conn, item.product_id, location_id
@@ -250,11 +255,13 @@ class ContainerExtractService:
                     contained_identified = await self.repository.count_active_container_kiz(
                         conn, item.product_id, data.container_id
                     )
-                    if (Decimal(loose_identified) > state["loose_quantity"]
-                            or Decimal(contained_identified) > state["contained_quantity"]
-                            or Decimal(contained_identified) > state["content_quantity"]):
+                    if (
+                        Decimal(loose_identified) > state["loose_quantity"]
+                        or Decimal(contained_identified) > state["contained_quantity"]
+                        or Decimal(contained_identified) > state["content_quantity"]
+                    ):
                         raise KizConflictError(
-                            "Итоговый KIZ/physical invariant нарушен",
+                            "Количество активных КИЗов превышает физический остаток",
                             error_code="KIZ_PHYSICAL_INTEGRITY_CONFLICT",
                         )
 

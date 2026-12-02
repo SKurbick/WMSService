@@ -389,14 +389,16 @@ SELECT
       WHERE container_code IS NOT NULL AND status <> 'available')
         AS unsupported_container_inventory_status_count,
     (SELECT COUNT(*) FROM wms.containers c
-      WHERE c.status = 'empty' AND EXISTS (
+      WHERE c.status = 'empty' AND (EXISTS (
           SELECT 1 FROM wms.container_contents cc
-          WHERE cc.container_id = c.container_id AND cc.status = 'active'))
+          WHERE cc.container_id = c.container_id AND cc.status = 'active')
+        OR EXISTS(SELECT 1 FROM wms.containers ch WHERE ch.parent_container_id=c.container_id)))
         AS empty_container_with_contents_count,
     (SELECT COUNT(*) FROM wms.containers c
-      WHERE c.status IN ('open', 'sealed') AND NOT EXISTS (
+      WHERE c.status = 'open' AND NOT EXISTS (
           SELECT 1 FROM wms.container_contents cc
-          WHERE cc.container_id = c.container_id AND cc.status = 'active'))
+          WHERE cc.container_id = c.container_id AND cc.status = 'active')
+        AND NOT EXISTS(SELECT 1 FROM wms.containers ch WHERE ch.parent_container_id=c.container_id))
         AS nonempty_container_without_contents_count,
     (SELECT COUNT(*) FROM wms.movements m
       WHERE (m.container_code IS NOT NULL

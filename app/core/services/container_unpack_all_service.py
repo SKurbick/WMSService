@@ -1,4 +1,10 @@
-"""Atomic idempotent unpacking of every active scope in an open flat container."""
+"""Atomic idempotent unpacking of every active scope in an open container."""
+
+from app.core.services.container_hierarchy import (
+    lock_hierarchy,
+    check_access,
+    bounded_container_operation,
+)
 
 from dataclasses import dataclass
 from decimal import Decimal
@@ -34,9 +40,11 @@ class ContainerUnpackAllService:
     def _scope_key(row):
         return row["product_id"], row["batch_number"] is not None, row["batch_number"] or ""
 
+    @bounded_container_operation
     async def unpack_all(self, data):
         async with self.repository.pool.acquire() as conn:
             async with conn.transaction(isolation="read_committed"):
+                await lock_hierarchy(conn, [data.container_id])
                 acquired = await self.idempotency.acquire(
                     conn, data=data, intent=self._intent(data)
                 )
@@ -51,13 +59,10 @@ class ContainerUnpackAllService:
                 if container is None:
                     raise ContainerNotFoundError(f"Контейнер с ID {data.container_id} не найден")
                 container = dict(container)
-                if container["parent_container_id"] is not None or container["location_id"] is None:
-                    raise ContainerOperationConflictError(
-                        "Unpack-all разрешён только для flat container с direct location"
-                    )
+                await check_access(conn, data.container_id)
                 if container["status"] != "open":
                     raise ContainerOperationConflictError(
-                        f"Unpack-all запрещён для container status '{container['status']}'"
+                        "Распаковка доступна только для открытого контейнера"
                     )
                 await self._checkpoint("after_container_lock")
 
@@ -65,19 +70,13 @@ class ContainerUnpackAllService:
                 qr_code = container["qr_code"]
                 contexts = await self.repository.lock_location_contexts(conn, [location_id])
                 if not contexts:
-                    raise ContainerOperationConflictError(
-                        "Не удалось определить location контейнера"
-                    )
+                    raise ContainerOperationConflictError("Не удалось определить адрес контейнера")
                 location_code = contexts[0]["location_code"]
                 contents = [
                     dict(row)
                     for row in await self.repository.lock_active_contents(conn, data.container_id)
                 ]
                 contents.sort(key=self._scope_key)
-                if not contents:
-                    raise ContainerOperationConflictError(
-                        "Open container не содержит active contents"
-                    )
                 if not await self.repository.container_projection_is_valid(
                     conn,
                     container_id=data.container_id,
@@ -85,7 +84,7 @@ class ContainerUnpackAllService:
                     location_id=location_id,
                 ):
                     raise ContainerOperationConflictError(
-                        "Container contents и contained inventory расходятся"
+                        "Состав контейнера расходится с учтённым остатком"
                     )
 
                 items = []
@@ -130,23 +129,22 @@ class ContainerUnpackAllService:
                         or state["content_quantity"] != item.quantity
                     ):
                         raise ContainerOperationConflictError(
-                            "Container scope изменился во время unpack-all"
+                            "Остаток контейнера изменился во время распаковки"
                         )
                     before_totals[item.external_line_id] = (
                         state["loose_quantity"] + state["contained_quantity"]
                     )
 
                 contained_kiz = [
-                    dict(row) for row in await self.repository.lock_container_kiz(
-                        conn, data.container_id
-                    )
+                    dict(row)
+                    for row in await self.repository.lock_container_kiz(conn, data.container_id)
                 ]
                 selected_by_line = group_container_kiz(contained_kiz, items)
                 for item in items:
                     selected = selected_by_line[item.external_line_id]
                     if Decimal(len(selected)) > item.quantity:
                         raise KizConflictError(
-                            "Active contained KIZ превышают physical quantity",
+                            "Количество активных КИЗов в контейнере превышает физический остаток",
                             error_code="KIZ_PHYSICAL_INTEGRITY_CONFLICT",
                         )
                     await self.repository.transition_kiz_holder(
@@ -201,7 +199,7 @@ class ContainerUnpackAllService:
                     )
                     if content != 0:
                         raise ContainerOperationConflictError(
-                            "Unpack-all не удалил весь active content scope"
+                            "Распаковка не выгрузила весь прямой товар контейнера"
                         )
                     await self._checkpoint("after_contents_update")
                     result_items.append(
@@ -217,8 +215,6 @@ class ContainerUnpackAllService:
                 container_status = await self.repository.sync_container_status(
                     conn, data.container_id
                 )
-                if container_status != "empty":
-                    raise ContainerOperationConflictError("Unpack-all не перевёл контейнер в empty")
                 await self._checkpoint("after_status_update")
 
                 for item in items:
@@ -234,21 +230,21 @@ class ContainerUnpackAllService:
                     )
                     if state["contained_quantity"] != 0 or state["content_quantity"] != 0:
                         raise ContainerOperationConflictError(
-                            "Итоговый unpack-all projection invariant нарушен"
+                            "После распаковки в прямом составе остался товар"
                         )
                     if (
                         state["loose_quantity"] + state["contained_quantity"]
                         != before_totals[item.external_line_id]
                     ):
                         raise ContainerOperationConflictError(
-                            "Итоговый conservation invariant нарушен"
+                            "Нарушена сохранность общего количества товара"
                         )
                     loose_identified = await self.repository.count_active_loose_kiz(
                         conn, item.product_id, location_id
                     )
                     if Decimal(loose_identified) > state["loose_quantity"]:
                         raise KizConflictError(
-                            "Итоговый KIZ/physical invariant нарушен",
+                            "Количество активных КИЗов превышает физический остаток",
                             error_code="KIZ_PHYSICAL_INTEGRITY_CONFLICT",
                         )
 
@@ -259,7 +255,7 @@ class ContainerUnpackAllService:
                     external_operation_id=data.external_operation_id,
                     container_id=data.container_id,
                     container_qr_code=qr_code,
-                    container_status="empty",
+                    container_status=container_status,
                     location_code=location_code,
                     items=result_items,
                 )

@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Контейнеры и вложенность — руководство для фронта и бизнеса</title>
+<style>
+:root { color-scheme: light; --ink:#172b3a; --muted:#526574; --line:#dce4e9; --accent:#126c69; }
+* { box-sizing:border-box; }
+html { scroll-behavior:smooth; scroll-padding-top:85px; }
+body { margin:0; color:var(--ink); background:#f3f6f8; font:16px/1.7 system-ui,-apple-system,"Segoe UI",sans-serif; }
+.topbar { position:sticky; top:0; z-index:1; background:#fff; border-bottom:1px solid var(--line); }
+.topbar-inner { max-width:1180px; margin:auto; padding:14px 28px; display:flex; justify-content:space-between; gap:20px; align-items:center; }
+.brand { font-weight:700; letter-spacing:.03em; }
+.topbar a { font-size:14px; }
+main { max-width:1180px; margin:30px auto; padding:35px 48px 45px; background:white; border:1px solid var(--line); border-radius:14px; }
+h1,h2,h3 { line-height:1.3; letter-spacing:-.02em; }
+h1 { font-size:clamp(27px,3.8vw,40px); margin:0 0 24px; max-width:950px; }
+h2 { font-size:25px; margin:52px 0 20px; padding-top:24px; border-top:1px solid var(--line); }
+h3 { font-size:20px; margin:30px 0 14px; }
+p { margin:14px 0; }
+li { margin:8px 0; padding-left:3px; }
+ul,ol { padding-left:25px; }
+a { color:var(--accent); text-underline-offset:3px; overflow-wrap:anywhere; }
+a:hover { color:#084b49; }
+a:focus-visible,.table-scroll:focus-visible { outline:3px solid #78c9c2; outline-offset:3px; }
+strong { font-weight:700; }
+code { font: .9em/1.5 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace; background:#eef3f6; padding:2px 5px; border-radius:4px; overflow-wrap:anywhere; }
+pre { background:#152a38; color:#e7f2f7; border-radius:9px; padding:20px 24px; overflow-x:auto; tab-size:2; line-height:1.6; }
+pre code { color:inherit; background:none; padding:0; border-radius:0; white-space:pre; overflow-wrap:normal; font-size:14px; }
+.table-scroll { overflow-x:auto; margin:22px 0; border:1px solid var(--line); border-radius:8px; }
+table { border-collapse:collapse; width:100%; min-width:560px; font-size:14px; line-height:1.6; }
+th,td { text-align:left; vertical-align:top; padding:13px 15px; border-bottom:1px solid var(--line); }
+th { background:#eaf3f2; font-weight:700; }
+tbody tr:last-child td { border-bottom:0; }
+tbody tr:nth-child(even) { background:#f8fafb; }
+td:first-child { min-width:150px; }
+h2#навигация+ul { background:#f1f7f6; padding:18px 22px 18px 42px; border-radius:9px; columns:2; column-gap:35px; }
+h2#навигация+ul li { break-inside:avoid; }
+footer { max-width:1180px; margin:0 auto 30px; padding:0 28px; font-size:13px; color:var(--muted); }
+@media(max-width:700px) { main { margin:12px; padding:24px 18px; border-radius:10px; } .topbar-inner { padding:12px 20px; } h2 { font-size:23px; } h2#навигация+ul { columns:1; } pre { padding:16px; } }
+@media print { @page { margin:16mm; } body { background:white; font-size:10pt; } .topbar { display:none; } main { max-width:none; margin:0; padding:0; border:0; border-radius:0; } h1 { font-size:23pt; } h2 { font-size:16pt; break-after:avoid; } h3 { font-size:13pt; break-after:avoid; } pre { background:#f2f4f6; color:#172b3a; white-space:pre-wrap; break-inside:avoid; } pre code { white-space:pre-wrap; overflow-wrap:anywhere; font-size:9pt; } .table-scroll { overflow:visible; } table { min-width:0; font-size:9pt; } th,td { padding:7px; } tr { break-inside:avoid; } a { color:inherit; } footer { margin-top:20px; padding:0; } }
+</style>
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner"><span class="brand">WMS · Контейнеры</span><a href="#навигация">Оглавление ↑</a></div></header>
+<main><h1 id="контейнеры-и-вложенность-руководство-для-фронта-и-бизнеса">Контейнеры и вложенность: руководство для фронта и бизнеса</h1>
+<p>Дата актуализации: 2026-12-02.</p>
+<p>В этом файле собраны новые эндпоинты, изменения существующих методов, бизнес-правила и примеры работы. Базовый префикс — <code>/api</code>. Все ID, QR, адреса, SKU и ключи в примерах условные: клиент получает реальные значения из GET и выбора оператора. Примеры отдельных операций независимы: перед выполнением проверить исходное состояние контейнера, а не отправлять все примеры подряд.</p>
+<p>Документ описывает подготовленную реализацию. На конкретном окружении возможности становятся доступны после применения миграции и обновления приложения и обработчиков очереди. Сама миграция не обновляет API или Swagger.</p>
+<h2 id="навигация">Навигация</h2>
+<ul>
+<li><a href="#что-меняется-для-бизнеса">Что меняется для бизнеса</a></li>
+<li><a href="#правила-дерева-и-учёта-товара">Правила дерева и учёта товара</a></li>
+<li><a href="#статусы-и-ограничения">Статусы и ограничения</a></li>
+<li><a href="#новые-эндпоинты-записи">Новые эндпоинты записи</a></li>
+<li><a href="#редактирование-статуса-post-и-patch">Редактирование статуса: POST и PATCH</a></li>
+<li><a href="#новые-эндпоинты-чтения">Новые эндпоинты чтения</a></li>
+<li><a href="#что-изменилось-в-существующих-эндпоинтах">Что изменилось в существующих эндпоинтах</a></li>
+<li><a href="#примеры-товарных-операций">Примеры товарных операций</a></li>
+<li><a href="#типовые-сценарии">Типовые сценарии</a></li>
+<li><a href="#повторы-и-ошибки">Повторы и ошибки</a></li>
+<li><a href="#что-брать-фронту-в-работу">Что брать фронту в работу</a></li>
+</ul>
+<h2 id="что-меняется-для-бизнеса">Что меняется для бизнеса</h2>
+<p>Можно собрать палету из коробов, продолжать наполнять отдельные короба на палете, переставлять их между палетами и перемещать палету целиком. Поддерживаются товары с КИЗами, без КИЗов и смешанное содержимое.</p>
+<p>Пример:</p>
+<pre><code class="language-text">Адрес A-01
+Палета P1 — ID 100
+├── прямой товар: SKU-X, 5 единиц
+└── Короб B — ID 200
+    ├── прямой товар: SKU-X, 10 единиц
+    └── Короб C — ID 300
+        └── прямой товар: SKU-Y, 2 единицы</code></pre>
+<p>В прямом составе палеты P1 — 5 единиц SKU-X. В общей сводке её дерева — 15 единиц SKU-X и 2 единицы SKU-Y. Это два представления одного физического остатка; складывать их между собой нельзя.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица"><table><thead><tr><th scope="col">Потребность</th><th scope="col">Действие</th><th scope="col">Что происходит с товаром</th></tr></thead><tbody><tr><td>Поставить короб на палету</td><td>attach</td><td>Товар остаётся в коробе</td></tr><tr><td>Снять короб с палеты</td><td>detach</td><td>Товар остаётся в коробе, его поддерево сохраняется</td></tr><tr><td>Переставить короб на другую палету</td><td>reparent</td><td>Товар и поддерево сохраняются, меняется родитель</td></tr><tr><td>Снять все короба с палеты</td><td>detach-all</td><td>Снимаются непосредственные дети вместе со своими поддеревьями</td></tr><tr><td>Добавить товар в короб</td><td>fill</td><td>Россыпь на адресе становится прямым товаром короба</td></tr><tr><td>Извлечь часть товара из короба</td><td>extract</td><td>Выбранный товар становится россыпью на адресе</td></tr><tr><td>Выгрузить весь прямой товар палеты</td><td>unpack-all</td><td>Прямой товар становится россыпью; вложенные короба остаются внутри</td></tr><tr><td>Перевезти всю палету</td><td>move корня</td><td>Перемещаются все контейнеры дерева и их товары</td></tr></tbody></table></div>
+<h2 id="правила-дерева-и-учёта-товара">Правила дерева и учёта товара</h2>
+<ol>
+<li><strong>Один непосредственный родитель.</strong> Самовложение и циклы запрещены. Фиксированной бизнес-глубины нет; дополнительных запретов по сочетаниям <code>pallet/box/cage/trolley</code> не вводится. Число 50 не является лимитом.</li>
+<li><strong>Прямой товар может соседствовать с детьми.</strong> Наличие коробов не мешает хранить отдельный прямой товар на палете.</li>
+<li><strong>У всего дерева один точный адрес.</strong> Attach и reparent возможны, когда контейнеры уже находятся на одном адресе. Скрытого перемещения между адресами нет.</li>
+<li><strong>Снятие сохраняет поддерево и адрес.</strong> Если снять B с P1, короб C останется в B. Товар останется в своих фактических контейнерах.</li>
+<li><strong>Перемещать отдельно можно только корень.</strong> Для отдельного перемещения B сначала выполнить detach, затем move B. Move P1 переносит всё дерево атомарно в пределах одного склада.</li>
+<li><strong>Наполнять и частично разгружать вложенный короб можно без снятия.</strong> Нужно учитывать статусы самого короба и всех его предков.</li>
+<li><strong>Extract возвращает товар в россыпь на адресе.</strong> Товар из B автоматически не становится прямым товаром P1. Для этого нужны extract(B), затем fill(P1). Эти два отдельных запроса не образуют одну общую транзакцию.</li>
+<li><strong>Unpack-all и detach-all — разные операции.</strong> Первая выгружает только прямой товар, вторая снимает непосредственных детей. Рекурсивной выгрузки всех товаров дерева одной из этих команд нет.</li>
+<li><strong>Товар не копируется к предкам.</strong> КИЗ сохраняет фактический контейнер-держатель, в том числе при перемещении палеты. Общая сводка вычисляется без двойного учёта.</li>
+<li><strong>Структурные операции и move дерева атомарны.</strong> При отказе нет частичного снятия или перемещения. Attach/detach/reparent не создают приёмку и не увеличивают физическое количество товара.</li>
+</ol>
+<h2 id="статусы-и-ограничения">Статусы и ограничения</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица"><table><thead><tr><th scope="col">Статус</th><th scope="col">Значение</th><th scope="col">Как устанавливается</th></tr></thead><tbody><tr><td><code>empty</code></td><td>Нет ни прямого товара, ни дочерних контейнеров</td><td>При создании; автоматически после удаления последнего содержимого; явно при открытии/разблокировке пустого узла</td></tr><tr><td><code>open</code></td><td>Есть прямой товар или хотя бы один дочерний контейнер</td><td>Автоматически при добавлении содержимого; явно при открытии/разблокировке непустого узла</td></tr><tr><td><code>sealed</code></td><td>Состав закрыт для изменений</td><td>Только явным запросом клиента</td></tr><tr><td><code>blocked</code></td><td>Операции с узлом и его веткой заблокированы</td><td>Только явным запросом клиента</td></tr></tbody></table></div>
+<p>Даже пустой короб внутри палеты означает, что палета не <code>empty</code>. После unpack-all палета с оставшимися детьми сохраняет <code>open</code>.</p>
+<p>Правила наследования:</p>
+<ul>
+<li>Sealed предок запрещает наполнение, извлечение и изменение вложенного состава. Закрытие палеты не переписывает статусы коробов, но ограничение для них действует.</li>
+<li>Sealed короб можно вложить или снять без изменения его содержимого, если цепочка родителя открыта и нет блокирующих состояний. Закрытую родительскую палету сначала открыть.</li>
+<li>Sealed узлы не мешают переносу дерева целиком.</li>
+<li>Blocked узел или потомок запрещает перемещение затрагивающего его поддерева. Поэтому один заблокированный короб запрещает move всей палеты.</li>
+<li>Заблокированный B1 не мешает fill открытого соседнего B2 при открытой палете. Однако detach-all палеты с заблокированной веткой будет отклонён целиком.</li>
+<li>Открытие и разблокировка явные, с автором и причиной. Статусы потомков не меняются.</li>
+<li>Нельзя обойти запрет предка сменой статуса потомка: сначала устранить ограничение выше по цепочке. Разблокировка палеты не разблокирует её короба автоматически.</li>
+</ul>
+<h2 id="новые-эндпоинты-записи">Новые эндпоинты записи</h2>
+<p>Все новые операции ниже используют общий формат:</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица"><table><thead><tr><th scope="col">Поле</th><th scope="col">Обязательно</th><th scope="col">Назначение</th></tr></thead><tbody><tr><td><code>source_system</code></td><td>Да</td><td>Постоянное имя системы-источника, например wms_front</td></tr><tr><td><code>external_operation_id</code></td><td>Да</td><td>Уникальный ключ конкретного действия для безопасного повтора</td></tr><tr><td><code>author</code></td><td>Да</td><td>Автор действия</td></tr><tr><td><code>container_id</code></td><td>Да</td><td>Положительный целочисленный ID выбранного контейнера</td></tr></tbody></table></div>
+<p>Строки передаются без пробелов по краям. Неизвестные поля новых запросов запрещены. Контейнеры и их типы уже должны существовать; структурные запросы их не создают.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица"><table><thead><tr><th scope="col">Метод</th><th scope="col">Дополнительные поля</th><th scope="col">Назначение</th></tr></thead><tbody><tr><td><code>POST /api/container-operations/attach</code></td><td>parent_container_id</td><td>Вложить самостоятельное поддерево в родителя</td></tr><tr><td><code>POST /api/container-operations/detach</code></td><td>parent_container_id</td><td>Снять с ожидаемого текущего родителя</td></tr><tr><td><code>POST /api/container-operations/detach-all</code></td><td>Нет</td><td>Снять всех непосредственных детей выбранного контейнера</td></tr><tr><td><code>POST /api/container-operations/reparent</code></td><td>old_parent_container_id, new_parent_container_id</td><td>Атомарно сменить родителя</td></tr><tr><td><code>POST /api/container-operations/status</code></td><td>status, reason</td><td>Явно изменить статус, открыть или разблокировать</td></tr></tbody></table></div>
+<h3 id="вложить-короб-в-палету">Вложить короб в палету</h3>
+<p>Сначала получить карточки обоих контейнеров, список подходящих родителей и, при необходимости, проверить конкретную пару через availability.</p>
+<p><code>POST /api/container-operations/attach</code></p>
+<pre><code class="language-json">{
+  &quot;source_system&quot;: &quot;wms_front&quot;,
+  &quot;external_operation_id&quot;: &quot;attach-box-200-to-pallet-100-001&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;container_id&quot;: 200,
+  &quot;parent_container_id&quot;: 100
+}</code></pre>
+<p>Короб 200 должен быть самостоятельным. Его товар и собственные дети сохраняются. При первом ребёнке пустая палета автоматически становится open.</p>
+<h3 id="снять-короб">Снять короб</h3>
+<p><code>POST /api/container-operations/detach</code></p>
+<pre><code class="language-json">{
+  &quot;source_system&quot;: &quot;wms_front&quot;,
+  &quot;external_operation_id&quot;: &quot;detach-box-200-from-pallet-100-001&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;container_id&quot;: 200,
+  &quot;parent_container_id&quot;: 100
+}</code></pre>
+<p>Здесь parent_container_id — проверка ожидаемого текущего родителя. Если короб уже перепривязан, сервер отклонит действие. При снятии последнего ребёнка родитель без прямого товара автоматически становится empty.</p>
+<h3 id="снять-всех-непосредственных-детей">Снять всех непосредственных детей</h3>
+<p><code>POST /api/container-operations/detach-all</code></p>
+<pre><code class="language-json">{
+  &quot;source_system&quot;: &quot;wms_front&quot;,
+  &quot;external_operation_id&quot;: &quot;detach-children-of-pallet-100-001&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;container_id&quot;: 100
+}</code></pre>
+<p>Снимает B с P1, но сохраняет C внутри B. Прямой товар P1 остаётся на P1. Повтор этого же запроса не снимает детей, добавленных после первого выполнения.</p>
+<h3 id="атомарно-сменить-родителя">Атомарно сменить родителя</h3>
+<p><code>POST /api/container-operations/reparent</code></p>
+<pre><code class="language-json">{
+  &quot;source_system&quot;: &quot;wms_front&quot;,
+  &quot;external_operation_id&quot;: &quot;reparent-box-200-from-100-to-101-001&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;container_id&quot;: 200,
+  &quot;old_parent_container_id&quot;: 100,
+  &quot;new_parent_container_id&quot;: 101
+}</code></pre>
+<p>Палеты 100 и 101 должны находиться на одном адресе с коробом 200. Если команда не проходит, короб остаётся у прежнего родителя. Отдельные detach и attach тоже доступны, но между ними короб уже будет самостоятельным.</p>
+<h3 id="результат-структурных-операций">Результат структурных операций</h3>
+<p>Успех и точный повтор возвращают 201. Ответ содержит operation_id, operation_type, source_system, external_operation_id, ID/QR выбранного контейнера, адрес, updated_at и changes.</p>
+<p>В changes сохраняются ID/QR изменённого узла, прежнего и нового родителя, старый/новый статус узла и location_id. Для detach-all изменений может быть несколько. В JSON operation_type для detach-all записывается как <code>detach_all</code>.</p>
+<p>После успеха перечитать карточку и дерево: в том числе автоматически изменившийся статус родителя. Старый сохранённый результат повтора не является свежей карточкой.</p>
+<h2 id="редактирование-статуса-post-и-patch">Редактирование статуса: POST и PATCH</h2>
+<p>Оба метода учитывают предков и записывают аудит. Они не выполняют перемещение, распаковку или автоматическую смену статусов других узлов.</p>
+<h3 id="новый-post-статуса-предпочтителен-для-повторяемых-действий">Новый POST статуса — предпочтителен для повторяемых действий</h3>
+<p><code>POST /api/container-operations/status</code></p>
+<p>Пример явного закрытия:</p>
+<pre><code class="language-json">{
+  &quot;source_system&quot;: &quot;wms_front&quot;,
+  &quot;external_operation_id&quot;: &quot;seal-container-100-001&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;container_id&quot;: 100,
+  &quot;status&quot;: &quot;sealed&quot;,
+  &quot;reason&quot;: &quot;Палета подготовлена к перемещению&quot;
+}</code></pre>
+<p>Обязательны все шесть полей. Допустимые status: <code>empty</code>, <code>open</code>, <code>sealed</code>, <code>blocked</code>. Reason — причина действия, переданная клиентом.</p>
+<p>Для каждого нового действия создавать новый external_operation_id. Для повтора того же действия сохранять ключ и параметры.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица"><table><thead><tr><th scope="col">Действие оператора</th><th scope="col">Что передать в status</th><th scope="col">Проверка</th></tr></thead><tbody><tr><td>Закрыть состав</td><td>sealed</td><td>Ограничения предков не должны запрещать действие</td></tr><tr><td>Заблокировать узел и его ветку</td><td>blocked</td><td>Ограничения предков не должны запрещать действие</td></tr><tr><td>Открыть или разблокировать узел с товаром/детьми</td><td>open</td><td>Должен быть прямой товар или дети</td></tr><tr><td>Открыть или разблокировать полностью пустой узел</td><td>empty</td><td>Не должно быть ни прямого товара, ни детей</td></tr></tbody></table></div>
+<p>Для разблокировки клиент явно задаёт целевой статус. Не следует всегда посылать open: для полностью пустого контейнера он не соответствует содержимому. Назначение empty не выгружает товар и не снимает детей; при их наличии запрос будет отклонён.</p>
+<h3 id="изменённый-patch-статуса-сохраняется-но-требует-автора-и-причины">Изменённый PATCH статуса — сохраняется, но требует автора и причины</h3>
+<p><code>PATCH /api/containers/{container_id}/status</code></p>
+<p>Пример блокировки контейнера 200:</p>
+<pre><code class="language-json">{
+  &quot;status&quot;: &quot;blocked&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;reason&quot;: &quot;Нужна проверка содержимого&quot;
+}</code></pre>
+<p>Пример открытия или разблокировки контейнера с товаром/детьми:</p>
+<pre><code class="language-json">{
+  &quot;status&quot;: &quot;open&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;reason&quot;: &quot;Проверка завершена, работа разрешена&quot;
+}</code></pre>
+<p>Пример открытия или разблокировки полностью пустого контейнера:</p>
+<pre><code class="language-json">{
+  &quot;status&quot;: &quot;empty&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;reason&quot;: &quot;Проверка пустого контейнера завершена&quot;
+}</code></pre>
+<p><strong>Важное изменение для существующего фронта:</strong> одного поля status недостаточно. Author и reason теперь обязательны. PATCH разрешает явное открытие и разблокировку при соблюдении правил дерева; прежнее описание «blocked нельзя разблокировать» больше не соответствует реализации.</p>
+<p>PATCH возвращает 200 и поля container_id, qr_code, status, updated_at. Он не принимает клиентский ключ операции; для безопасных повторов использовать POST. POST статуса возвращает 201 и общий структурный ответ с operation_id и changes.</p>
+<p>Перед показом кнопок можно получить availability и его status_transitions. Проверка POST/PATCH всё равно выполняется заново.</p>
+<h2 id="новые-эндпоинты-чтения">Новые эндпоинты чтения</h2>
+<p>Фактически просмотры tree/children/contents/summary/parents/availability/history реализованы одним маршрутом <code>/api/container-trees/{container_id}/{view}</code>; ниже приведены конкретные URL, удобные для использования фронтом.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица"><table><thead><tr><th scope="col">GET</th><th scope="col">Что возвращает / как использовать</th></tr></thead><tbody><tr><td><code>/api/container-trees/{container_id}/tree</code></td><td>Корень, предки, node_count и выбранное поддерево в tree с children</td></tr><tr><td><code>/api/container-trees/{container_id}/children</code></td><td>Непосредственных детей с ID, QR, типом, статусом, адресом и родителем</td></tr><tr><td><code>/api/container-trees/{container_id}/contents</code></td><td>Только прямой товар: SKU, партия, количество, identified_quantity, unidentified_quantity, kiz_codes</td></tr><tr><td><code>/api/container-trees/{container_id}/summary</code></td><td>Прямой состав всех узлов поддерева и totals по SKU/партии без двойного учёта</td></tr><tr><td><code>/api/container-trees/{container_id}/parents</code></td><td>Подходящих родителей на том же адресе; исключаются сам узел, потомки и закрытые/заблокированные цепочки</td></tr><tr><td><code>/api/container-trees/{container_id}/availability</code></td><td>Actions с allowed и причинами отказа, текущего родителя, корень и status_transitions</td></tr><tr><td><code>/api/container-trees/{container_id}/history</code></td><td>Товарные/структурные операции и статусы с автором, changes и result_payload</td></tr><tr><td><code>/api/container-trees/location/{location_id}</code></td><td>Корни или все контейнеры на точном адресе</td></tr></tbody></table></div>
+<p>Параметры:</p>
+<ul>
+<li>У availability можно передать <code>parent_id=101</code>, чтобы проверить пару выбранного узла с конкретным предполагаемым родителем.</li>
+<li>У списка на адресе <code>roots_only=true</code> по умолчанию. Значение false включает вложенные узлы, а не только самостоятельные контейнеры.</li>
+<li>Children, parents, history и список на адресе поддерживают <code>after</code> и <code>limit</code>. Limit по умолчанию 100, допустимо 1–500; начальный after — 0.</li>
+<li>Страничный ответ содержит items и next_after. Передавать next_after следующему запросу до null. Для history курсор — operation_id, для списков контейнеров — container_id. Порядок возрастающий.</li>
+<li>Tree, contents и summary не обрезаются параметром limit до первых N узлов. Для большого дерева список детей можно получать постранично.</li>
+<li>Количества в новых contents/summary передаются decimal-строками.</li>
+<li>Availability отражает ограничения структуры/статусов. Он не резервирует операцию, не гарантирует остаток для произвольного fill/extract и не заменяет проверку POST.</li>
+</ul>
+<p>История хранит связи на момент действия. Нельзя восстанавливать прежнюю принадлежность короба к палете только по его нынешнему parent_container_id. Для move потомка result_payload содержит root_operation_id и parent_container_id_at_operation.</p>
+<h2 id="что-изменилось-в-существующих-эндпоинтах">Что изменилось в существующих эндпоинтах</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица"><table><thead><tr><th scope="col">Эндпоинт</th><th scope="col">Изменение</th><th scope="col">Что учесть фронту</th></tr></thead><tbody><tr><td><code>POST /api/container-operations/fill</code></td><td>Поддерживает вложенный узел, проверяет всю цепочку предков</td><td>Формат запроса прежний; родитель в теле не нужен</td></tr><tr><td><code>POST /api/container-operations/extract</code></td><td>Поддерживает вложенный узел; извлечение в россыпь на его адресе</td><td>Источник — прямой товар выбранного узла; после действия обновить статус</td></tr><tr><td><code>POST /api/container-operations/move</code></td><td>Переносит корень со всем поддеревом одной транзакцией</td><td>Для вложенного узла сначала detach; читать новые поля ответа</td></tr><tr><td><code>POST /api/container-operations/unpack-all</code></td><td>Выгружает только прямой товар, сохраняет детей</td><td>Container_status может быть open, а не только empty</td></tr><tr><td><code>GET /api/containers/{qr_code}</code></td><td>Карточка дополнена location_id, root_container_id, root_qr_code, children</td><td>Parent_container_id/parent_qr_code сохранены; contents — прямой состав</td></tr><tr><td><code>PATCH /api/containers/{container_id}/status</code></td><td>Учитывает дерево, аудит и явную разблокировку</td><td>Обязательны status, author, reason; для ключа повтора есть новый POST статуса</td></tr></tbody></table></div>
+<p>Дополнения к ответу move:</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица"><table><thead><tr><th scope="col">Поле</th><th scope="col">Смысл</th></tr></thead><tbody><tr><td>items</td><td>Только прямой товар выбранного корня</td></tr><tr><td>moved_containers</td><td>Потомки без самого выбранного корня; у каждого container_id, qr_code, parent_container_id, operation_id, items</td></tr><tr><td>root_operation_id</td><td>Общая операция перемещения дерева</td></tr><tr><td>parent_container_id_at_operation</td><td>Родитель выбранного узла в момент операции; у корня null</td></tr></tbody></table></div>
+<p>При запросе move корня читать moved_containers, чтобы отобразить перемещённых потомков. Не складывать их товары повторно с общей сводкой дерева.</p>
+<p>Сохранившиеся методы, которые понадобятся:</p>
+<ul>
+<li><code>POST /api/containers/qr-labels</code> — печать этикеток будущих контейнеров.</li>
+<li><code>POST /api/containers/register</code> — создание пустого контейнера с QR, типом и адресом; вложение выполняется отдельной командой после создания.</li>
+<li><code>GET /api/inventory/container/{qr_code}</code> — прежний прямой остаток контейнера.</li>
+<li><code>GET /api/containers/{qr_code}/history</code> — прежняя история товарных движений; структурный журнал и статусы доступны в новом history.</li>
+<li><code>GET /api/inventory/location/{location_id}/loose</code> — россыпь для наполнения.</li>
+<li>Существующие GET локаций — выбор адреса назначения.</li>
+</ul>
+<p>Сообщения очереди активации сохраняют items и необязательный containers без container_type. Контейнер должен уже существовать; он может быть вложенным. Сообщение не создаёт приход и не строит дерево контейнеров.</p>
+<h2 id="примеры-товарных-операций">Примеры товарных операций</h2>
+<p>Для fill товар должен уже числиться доступной россыпью на адресе. Передаваемые КИЗы должны быть активированы и находиться в этой россыпи; одна регистрация КИЗа ещё не означает готовность к упаковке. Fill сам не создаёт приход и не активирует КИЗы.</p>
+<h3 id="наполнить-вложенный-короб">Наполнить вложенный короб</h3>
+<p><code>POST /api/container-operations/fill</code></p>
+<pre><code class="language-json">{
+  &quot;source_system&quot;: &quot;wms_front&quot;,
+  &quot;external_operation_id&quot;: &quot;fill-box-200-001&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;container_id&quot;: 200,
+  &quot;items&quot;: [
+    {
+      &quot;external_line_id&quot;: &quot;1&quot;,
+      &quot;product_id&quot;: &quot;wild123&quot;,
+      &quot;quantity&quot;: &quot;3.00&quot;,
+      &quot;batch_number&quot;: null,
+      &quot;kiz_codes&quot;: [&quot;КИЗ-1&quot;, &quot;КИЗ-2&quot;]
+    }
+  ]
+}</code></pre>
+<p>Пример помещает 3 единицы из доступной россыпи: 2 выбранные КИЗовые и 1 без КИЗа. Для товара без КИЗов передать пустой kiz_codes или не передавать его. КИЗовые позиции поддерживаются без партии; количество передаётся decimal-строкой.</p>
+<h3 id="извлечь-выбранный-товар-в-россыпь">Извлечь выбранный товар в россыпь</h3>
+<p><code>POST /api/container-operations/extract</code></p>
+<pre><code class="language-json">{
+  &quot;source_system&quot;: &quot;wms_front&quot;,
+  &quot;external_operation_id&quot;: &quot;extract-box-200-001&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;container_id&quot;: 200,
+  &quot;items&quot;: [
+    {
+      &quot;external_line_id&quot;: &quot;1&quot;,
+      &quot;product_id&quot;: &quot;wild123&quot;,
+      &quot;quantity&quot;: &quot;1.00&quot;,
+      &quot;batch_number&quot;: null,
+      &quot;kiz_codes&quot;: [&quot;КИЗ-1&quot;]
+    }
+  ]
+}</code></pre>
+<p>SKU, партию, доступное количество и КИЗы взять из contents выбранного контейнера. Нельзя извлечь товар, существующий только в общей сводке его потомков.</p>
+<h3 id="переместить-палету-целиком">Переместить палету целиком</h3>
+<p><code>POST /api/container-operations/move</code></p>
+<pre><code class="language-json">{
+  &quot;source_system&quot;: &quot;wms_front&quot;,
+  &quot;external_operation_id&quot;: &quot;move-pallet-100-to-a02-001&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;container_id&quot;: 100,
+  &quot;to_location_code&quot;: &quot;A-02&quot;
+}</code></pre>
+<p>В запросе не нужно перечислять короба и товары: состав фиксирует сервер. Для переноса всей сборки использовать root_container_id из карточки/дерева.</p>
+<h3 id="выгрузить-весь-прямой-товар">Выгрузить весь прямой товар</h3>
+<p><code>POST /api/container-operations/unpack-all</code></p>
+<pre><code class="language-json">{
+  &quot;source_system&quot;: &quot;wms_front&quot;,
+  &quot;external_operation_id&quot;: &quot;unpack-direct-pallet-100-001&quot;,
+  &quot;author&quot;: &quot;operator&quot;,
+  &quot;container_id&quot;: 100
+}</code></pre>
+<p>Items в запросе не передаётся. Если палета содержит только короба и не имеет прямого товара, они сохраняются, ответ содержит пустой items и статус open.</p>
+<h2 id="типовые-сценарии">Типовые сценарии</h2>
+<h3 id="собрать-палету-сканированием">Собрать палету сканированием</h3>
+<ol>
+<li>Отсканировать палету: GET карточки по QR.</li>
+<li>Отсканировать короб: GET карточки по QR.</li>
+<li>Проверить адреса и availability короба с parent_id палеты.</li>
+<li>Вызвать attach; при необходимости наполнить короб через fill.</li>
+<li>Обновить карточку/дерево и общую сводку палеты.</li>
+<li>Повторить для следующих коробов. Sealed не выставляется автоматически: оператор закрывает палету отдельной командой, когда сочтёт нужным.</li>
+</ol>
+<h3 id="переставить-короб-с-p1-на-p2">Переставить короб с P1 на P2</h3>
+<ol>
+<li>Прочитать карточку короба и получить фактический parent_container_id.</li>
+<li>Найти P2 через сканирование или parents; проверить пару через availability.</li>
+<li>Если адреса одинаковы — reparent с ожидаемым старым и новым родителем.</li>
+<li>Если адреса разные — detach, затем move самостоятельного короба, затем attach. Это отдельные действия; интерфейс должен показывать их промежуточный результат.</li>
+</ol>
+<h3 id="извлечь-часть-товара-из-короба-на-палете">Извлечь часть товара из короба на палете</h3>
+<ol>
+<li>Прочитать contents короба и availability.</li>
+<li>При закрытом/заблокированном предке сначала явно устранить его ограничение.</li>
+<li>Вызвать extract для выбранного количества/КИЗов.</li>
+<li>Перечитать прямой состав короба, сводку палеты и россыпь на адресе.</li>
+</ol>
+<h3 id="найти-причину-запрета-перемещения-палеты">Найти причину запрета перемещения палеты</h3>
+<ol>
+<li>Запросить availability палеты.</li>
+<li>Показать блокирующий контейнер по ID/QR и причину отказа.</li>
+<li>Оператор при необходимости явно разблокирует нужный узел с причиной.</li>
+<li>Перечитать доступность и повторить действие. Sealed само по себе не мешает перемещению целой палеты; blocked любого затронутого потомка мешает.</li>
+</ol>
+<h2 id="повторы-и-ошибки">Повторы и ошибки</h2>
+<p>Для POST ключ определяется сочетанием source_system, типа операции и external_operation_id. Практически удобно создавать уникальный ключ на каждое действие оператора и сохранять его до получения однозначного результата.</p>
+<ul>
+<li>Повтор отправляется с тем же ключом и теми же параметрами.</li>
+<li>Уже выполненная команда возвращает сохранённый результат, даже если дерево затем менялось. Повтор не означает «сделать это ещё раз с новым составом».</li>
+<li>Изменённые параметры с прежним ключом дают конфликт. После нового решения оператора сформировать новое действие с новым ключом.</li>
+<li>При таймауте или потере ответа не генерировать новый ключ для автоматического повтора: сначала повторить исходный запрос с исходным ключом.</li>
+<li>Один и тот же клик не отправлять одновременно с разными ключами.</li>
+<li>После успеха или конфликта обновлять карточки/дерево. Данные прежнего GET могли устареть, availability не является резервированием.</li>
+</ul>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица"><table><thead><tr><th scope="col">HTTP</th><th scope="col">Что означает</th><th scope="col">Что делать фронту</th></tr></thead><tbody><tr><td>200</td><td>Успех GET или PATCH статуса</td><td>Показать данные, обновить нужные представления</td></tr><tr><td>201</td><td>Новый успешный POST или его точный повтор</td><td>Обновить карточки и состав, сохранить operation_id</td></tr><tr><td>404</td><td>Контейнер, товар или адрес не найден</td><td>Проверить сканирование и выбранные данные</td></tr><tr><td>409</td><td>Ограничение статуса/дерева, недостаток остатка, конфликт ключа или конкурентная запись</td><td>Показать detail, учесть error_code/diagnostics, перечитать контекст</td></tr><tr><td>422</td><td>Не заполнены обязательные поля либо формат неверен</td><td>Показать русские сообщения валидации</td></tr></tbody></table></div>
+<p>Пример конфликта: короб 200 находится внутри закрытой палеты 100.</p>
+<pre><code class="language-json">{
+  &quot;detail&quot;: &quot;Операция с контейнером C-00000200 запрещена: контейнер C-00000100 закрыт&quot;,
+  &quot;error_code&quot;: &quot;CONTAINER_OPERATION_CONFLICT&quot;,
+  &quot;diagnostics&quot;: {
+    &quot;container_id&quot;: 200,
+    &quot;qr_code&quot;: &quot;C-00000200&quot;,
+    &quot;reason&quot;: &quot;ancestor_status&quot;,
+    &quot;blocker&quot;: {
+      &quot;container_id&quot;: 100,
+      &quot;qr_code&quot;: &quot;C-00000100&quot;,
+      &quot;status&quot;: &quot;sealed&quot;
+    }
+  }
+}</code></pre>
+<p>Diagnostics присутствует не у каждого вида ошибки. Для конфликтов дерева он помогает показать выбранный и блокирующий контейнер. Не разбирать detail как машинный протокол; для этого использовать error_code и поля diagnostics.</p>
+<h2 id="что-брать-фронту-в-работу">Что брать фронту в работу</h2>
+<ol>
+<li><strong>Карточка и навигация:</strong> сканирование QR, корень/родитель, непосредственные дети, переход между узлами.</li>
+<li><strong>Чтения для действий:</strong> contents и summary отдельными представлениями, parents, availability, пагинация и история.</li>
+<li><strong>Редактирование статусов:</strong> обязательные author/reason, явный целевой статус при открытии/разблокировке, предпочтительно новый POST с ключом повтора.</li>
+<li><strong>Attach/detach/reparent/detach-all:</strong> понятные отдельные действия с сохранением товара, показ ожидаемого текущего родителя.</li>
+<li><strong>Товарные операции и move:</strong> использовать прямой состав для extract, сохранять детей при unpack-all, перемещать root_container_id для всей сборки.</li>
+<li><strong>Повторы и обновление экрана:</strong> хранение ключа одного действия, русские ошибки с блокирующим контейнером, перечитывание контекста после результата.</li>
+</ol>
+<p>Для бизнеса при приёмке интерфейса проверить:</p>
+<ul>
+<li>короб с товаром можно вложить, снять и переставить без потери его состава;</li>
+<li>палета одновременно показывает прямой товар и короба, общая сводка не дублирует товар;</li>
+<li>извлечение из короба даёт россыпь, а не прямой товар палеты;</li>
+<li>распаковка прямого товара сохраняет детей;</li>
+<li>закрытая палета ограничивает изменения состава, но может перемещаться целиком;</li>
+<li>заблокированный короб запрещает move палеты, но не fill соседнего открытого короба;</li>
+<li>открытие/разблокировка требует автора и причины и не меняет статусы потомков;</li>
+<li>повтор одного действия не приводит к повторному складскому эффекту.</li>
+</ul></main>
+<footer>HTML-копия руководства · Исходный документ: <a href="container_nesting_frontend_guide.md">container_nesting_frontend_guide.md</a>. Файл открывается без подключения к интернету.</footer>
+</body>
+</html>

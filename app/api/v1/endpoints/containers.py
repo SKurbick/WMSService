@@ -1,6 +1,6 @@
 """API endpoints для контейнеров"""
 
-from fastapi import APIRouter, Depends, status, Query, Path
+from fastapi import APIRouter, Body, Depends, status, Query, Path
 from fastapi.responses import Response
 from typing import List, Optional
 
@@ -20,6 +20,52 @@ from app.core.schemas.container_labels import ContainerLabelsRequest
 from app.core.services.container_label_service import ContainerLabelService
 
 router = APIRouter(prefix="/containers", tags=["Контейнеры"])
+
+CONTAINER_CARD_EXAMPLE = {
+    "container_id": 123,
+    "qr_code": "C-00000123",
+    "container_type": "pallet",
+    "status": "open",
+    "location_id": 10,
+    "location_code": "A-01",
+    "zone_type": None,
+    "parent_container_id": None,
+    "parent_qr_code": None,
+    "root_container_id": 123,
+    "root_qr_code": "C-00000123",
+    "children": [
+        {"container_id": 124, "qr_code": "C-00000124", "container_type": "box", "status": "open"}
+    ],
+    "metadata": {},
+    "created_at": "2026-12-01T10:00:00Z",
+    "updated_at": "2026-12-01T10:10:00Z",
+    "contents": [
+        {
+            "product_id": "wild123",
+            "product_name": "Товар",
+            "quantity": 2.0,
+            "identified_quantity": 0,
+            "unidentified_quantity": 2.0,
+            "batch_number": None,
+            "is_scanned": False,
+        }
+    ],
+}
+
+CONTAINER_STATUS_REQUEST_EXAMPLES = {
+    "seal": {
+        "summary": "Явно закрыть контейнер",
+        "value": {"status": "sealed", "author": "operator", "reason": "Подготовлен к перемещению"},
+    },
+    "unblock": {
+        "summary": "Разблокировать контейнер с товаром или детьми",
+        "value": {"status": "open", "author": "operator", "reason": "Проверка завершена"},
+    },
+    "unblock_empty": {
+        "summary": "Разблокировать контейнер без товара и детей",
+        "value": {"status": "empty", "author": "operator", "reason": "Проверка завершена"},
+    },
+}
 
 
 @router.post(
@@ -100,7 +146,15 @@ async def register_container(
     "/{qr_code}",
     response_model=ContainerResponse,
     summary="Получить контейнер по QR-коду",
-    description="Возвращает карточку контейнера, его локацию, статус, вложенность и содержимое.",
+    description=(
+        "Возвращает карточку выбранного контейнера: location_id/location_code, статус, "
+        "parent_container_id/parent_qr_code, root_container_id/root_qr_code и непосредственных "
+        "children с ID, QR, типом и статусом. contents содержит только прямой товар, "
+        "без товара потомков. Полное дерево и общая сводка доступны через "
+        "/api/container-trees/{container_id}/tree и /summary. ID из карточки используются "
+        "в запросах контейнерных операций."
+    ),
+    responses={200: {"content": {"application/json": {"example": CONTAINER_CARD_EXAMPLE}}}},
 )
 async def get_container(
     qr_code: str = Path(..., description="QR-код контейнера"),
@@ -110,7 +164,7 @@ async def get_container(
     Получить контейнер по QR-коду
 
     Возвращает детальную информацию о контейнере: тип, статус, локацию,
-    родительский контейнер и содержимое.
+    родительский контейнер, корень, непосредственных детей и прямое содержимое.
 
     **Параметры:**
     - **qr_code**: QR-код контейнера
@@ -125,22 +179,38 @@ async def get_container(
     "/{container_id}/status",
     response_model=ContainerStatusUpdateResponse,
     summary="Изменить статус контейнера",
-    description="Меняет статус контейнера; заблокированный контейнер нельзя разблокировать этим endpoint.",
+    description=(
+        "Явно меняет статус, открывает или разблокирует контейнер. Обязательны status, "
+        "author и reason; изменение записывается в аудит. При открытии/разблокировке "
+        "клиент выбирает open при наличии прямого товара или детей, empty — при отсутствии обоих. "
+        "Закрытый или заблокированный предок запрещает изменение статуса потомка; "
+        "статусы других узлов автоматически не меняются. Для безопасного повтора "
+        "с external_operation_id используйте POST /api/container-operations/status."
+    ),
+    responses={
+        404: {"description": "Контейнер не найден."},
+        409: {
+            "description": "Целевой статус не соответствует содержимому либо смену запрещает статус предка."
+        },
+        422: {"description": "Не переданы status/author/reason либо поля некорректны."},
+    },
 )
 async def update_container_status(
     container_id: int = Path(..., description="ID контейнера"),
-    data: ContainerStatusUpdate = ...,
+    data: ContainerStatusUpdate = Body(..., openapi_examples=CONTAINER_STATUS_REQUEST_EXAMPLES),
     service: ContainerService = Depends(get_container_service),
 ):
     """
     Обновить статус контейнера
 
     Меняет статус контейнера (empty, open, sealed, blocked).
-    Заблокированный контейнер нельзя разблокировать через этот endpoint.
+    Открытие и разблокировка явные, с проверкой содержимого и ограничений предков.
 
     **Параметры:**
     - **container_id**: ID контейнера
     - **status**: Новый статус
+    - **author**: Автор изменения
+    - **reason**: Причина изменения, открытия или разблокировки
 
     **Возвращает:**
     - Обновлённый статус контейнера

@@ -22,6 +22,7 @@ from app.api.v1.endpoints import (
     kiz_history,
     kiz_reports,
     container_operations,
+    container_trees,
 )
 
 api_router = APIRouter()
@@ -48,3 +49,4 @@ api_router.include_router(kiz_operations.router)
 api_router.include_router(kiz_history.router)
 api_router.include_router(kiz_reports.router)
 api_router.include_router(container_operations.router)
+api_router.include_router(container_trees.router)

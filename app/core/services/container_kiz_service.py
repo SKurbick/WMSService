@@ -23,17 +23,15 @@ async def lock_requested_kiz(repository, conn, items, container, *, holder):
         for code in sorted(item.kiz_codes):
             row = by_code[code]
             if row["lifecycle_status"] != "active" or row["closed_at"] is not None:
-                _conflict("KIZ_NOT_ACTIVE", f"КИЗ '{code}' не active")
+                _conflict("KIZ_NOT_ACTIVE", f"КИЗ '{code}' не активирован")
             if row["product_id"] != item.product_id:
                 _conflict("KIZ_PRODUCT_MISMATCH", f"КИЗ '{code}' относится к другому товару")
             if holder == "loose" and not (
-                row["location_id"] == container["location_id"]
-                and row["container_id"] is None
+                row["location_id"] == container["location_id"] and row["container_id"] is None
             ):
                 _conflict("KIZ_HOLDER_MISMATCH", f"КИЗ '{code}' не находится в исходной россыпи")
             if holder == "container" and not (
-                row["location_id"] is None
-                and row["container_id"] == container["container_id"]
+                row["location_id"] is None and row["container_id"] == container["container_id"]
             ):
                 _conflict("KIZ_HOLDER_MISMATCH", f"КИЗ '{code}' не находится в контейнере")
             selected.append(row)
@@ -41,12 +39,11 @@ async def lock_requested_kiz(repository, conn, items, container, *, holder):
     return result
 
 
-async def require_unidentified(repository, conn, *, item, physical_quantity, location_id,
-                               container_id, holder, selected_count):
+async def require_unidentified(
+    repository, conn, *, item, physical_quantity, location_id, container_id, holder, selected_count
+):
     if holder == "loose":
-        identified = await repository.count_active_loose_kiz(
-            conn, item.product_id, location_id
-        )
+        identified = await repository.count_active_loose_kiz(conn, item.product_id, location_id)
     else:
         identified = await repository.count_active_container_kiz(
             conn, item.product_id, container_id
@@ -56,7 +53,7 @@ async def require_unidentified(repository, conn, *, item, physical_quantity, loc
     if unidentified < needed:
         _conflict(
             "INSUFFICIENT_UNIDENTIFIED_QUANTITY",
-            f"Недостаточно unidentified quantity для товара '{item.product_id}'",
+            f"Недостаточно товара без КИЗов для товара '{item.product_id}'",
         )
 
 
@@ -71,7 +68,7 @@ def group_container_kiz(rows, items):
         if line_id is None:
             _conflict(
                 "KIZ_PHYSICAL_INTEGRITY_CONFLICT",
-                f"Active КИЗ '{row['kiz_code']}' не сопоставлен batch-less content scope",
+                f"Активный КИЗ '{row['kiz_code']}' не соответствует товарному остатку без партии",
             )
         grouped[line_id].append(row)
     return grouped

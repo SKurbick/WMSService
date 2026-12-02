@@ -232,6 +232,10 @@ class ContainerOperationConflictError(DomainException):
     """The container operation cannot be applied to the locked physical state."""
 
 
+class ContainerOperationTimeoutError(ContainerOperationConflictError):
+    """The whole container command exceeded its transaction budget."""
+
+
 class ContainerOperationIdempotencyConflictError(DomainException):
     """Existing idempotency key belongs to another container physical intent."""
 

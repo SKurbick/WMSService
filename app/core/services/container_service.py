@@ -15,7 +15,6 @@ from app.infrastructure.database.repositories.location_repository import Locatio
 from app.core.exceptions import (
     ContainerNotFoundError,
     ContainerAlreadyExistsError,
-    ContainerBlockedError,
     ContainerContentsNotAllowedError,
     LocationNotFoundError,
 )
@@ -53,9 +52,7 @@ class ContainerService:
         # Проверка: локация существует?
         location = await self.location_repo.get_by_code(data.location_code)
         if not location:
-            raise LocationNotFoundError(
-                f"Локация с кодом '{data.location_code}' не найдена"
-            )
+            raise LocationNotFoundError(f"Локация с кодом '{data.location_code}' не найдена")
 
         # Регистрация через репозиторий
         result = await self.container_repo.register(
@@ -77,20 +74,37 @@ class ContainerService:
     async def update_container_status(
         self, container_id: int, data: ContainerStatusUpdate
     ) -> ContainerStatusUpdateResponse:
-        """Обновить статус контейнера"""
-        # Проверка: контейнер существует?
-        container = await self.container_repo.get_by_id(container_id)
-        if not container:
-            raise ContainerNotFoundError(f"Контейнер с ID {container_id} не найден")
+        """Явный статус проходит тот же аудит и проверки дерева, что и POST."""
+        from uuid import uuid4
+        from app.core.schemas.container_structure import ContainerStatusRequest
+        from app.core.services.container_structure_service import ContainerStructureService
+        from app.core.services.container_operation_idempotency_service import (
+            ContainerOperationIdempotencyService,
+        )
+        from app.infrastructure.database.repositories.container_operation_repository import (
+            ContainerOperationRepository,
+        )
 
-        # Обновление статуса
-        result = await self.container_repo.update_status(container_id, data.status.value)
-        if not result:
-            raise ContainerBlockedError(
-                "Невозможно изменить статус заблокированного контейнера"
-            )
-
-        return ContainerStatusUpdateResponse.model_validate(dict(result))
+        repository = ContainerOperationRepository(self.container_repo.pool)
+        result = await ContainerStructureService(
+            repository, ContainerOperationIdempotencyService(repository)
+        ).execute(
+            "status",
+            ContainerStatusRequest(
+                source_system="legacy-status-api",
+                external_operation_id=str(uuid4()),
+                container_id=container_id,
+                status=data.status.value,
+                author=data.author,
+                reason=data.reason,
+            ),
+        )
+        return ContainerStatusUpdateResponse(
+            container_id=container_id,
+            qr_code=result.container_qr_code,
+            status=result.changes[0]["new_status"],
+            updated_at=result.updated_at,
+        )
 
     async def get_container_history(self, qr_code: str) -> List[ContainerHistoryItem]:
         """Получить историю контейнера"""

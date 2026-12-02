@@ -83,6 +83,33 @@ def add_exception_handlers(app: FastAPI):
     @app.exception_handler(ContainerOperationIdempotencyConflictError)
     @app.exception_handler(asyncpg.PostgresError)
     async def write_conflict_handler(request, exc):
+        if isinstance(exc, asyncpg.PostgresError) and "Контейнеры" in getattr(
+            request.scope.get("route"), "tags", []
+        ):
+            state = exc.sqlstate
+            if state == "P7501":
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "detail": "Операция отменена: данные КИЗов не соответствуют остатку или держателю. Обновите данные",
+                        "error_code": "KIZ_CONFLICT",
+                    },
+                )
+            if state in {"55P03", "57014", "23514", "23503", "23505"}:
+                message = (
+                    "Операция отменена по времени ожидания. Обновите данные и повторите запрос"
+                    if state in {"55P03", "57014"}
+                    else "Операция отменена: данные контейнера изменились или нарушено правило целостности. Обновите данные"
+                )
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "detail": message,
+                        "error_code": "CONTAINER_TIMEOUT"
+                        if state in {"55P03", "57014"}
+                        else "CONTAINER_INTEGRITY_CONFLICT",
+                    },
+                )
         if isinstance(exc, KizOperationIdempotencyConflictError):
             return JSONResponse(
                 status_code=409,
@@ -104,7 +131,11 @@ def add_exception_handlers(app: FastAPI):
         if isinstance(exc, ContainerOperationConflictError):
             return JSONResponse(
                 status_code=409,
-                content={"detail": str(exc), "error_code": "CONTAINER_OPERATION_CONFLICT"},
+                content={
+                    "detail": str(exc),
+                    "error_code": "CONTAINER_OPERATION_CONFLICT",
+                    "diagnostics": getattr(exc, "diagnostics", None),
+                },
             )
         code = write_conflict_code(exc)
         if code is None:
@@ -422,6 +453,27 @@ def add_exception_handlers(app: FastAPI):
     @app.exception_handler(RequestValidationError)
     async def request_validation_handler(request: Request, exc: RequestValidationError):
         details = jsonable_encoder(exc.errors())
+        if "Контейнеры" in getattr(request.scope.get("route"), "tags", []):
+            # Keep machine validation types/locations, without English operator messages
+            # or echoed invalid payloads. Scope this change to container routes.
+            errors = [
+                {
+                    "loc": e["loc"],
+                    "type": e["type"],
+                    "msg": "Поле обязательно"
+                    if e["type"] == "missing"
+                    else "Некорректное значение поля",
+                }
+                for e in exc.errors()
+            ]
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "detail": errors,
+                    "message": "Проверьте обязательные поля и формат данных запроса",
+                    "error_code": "CONTAINER_REQUEST_VALIDATION_ERROR",
+                },
+            )
         if "КИЗ" in getattr(request.scope.get("route"), "tags", []):
             # Invalid Unicode may also occur in the echoed validation input.
             return Response(
