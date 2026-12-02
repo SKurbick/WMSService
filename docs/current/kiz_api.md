@@ -11,7 +11,7 @@
 | Параметр | По умолчанию | Значение |
 |---|---|---|
 | `group_by` | `organization,product_id` | Через запятую или повторяющиеся query-параметры. Допустимы organization, product_id, lifecycle_status, location_code, container_id, container_qr_code, origin_type. От 1 до 7 разных измерений. |
-| `organization` | без фильтра | Точное, регистрозависимое значение организации. |
+| `organization` | без фильтра | Подстрока названия организации без учёта регистра: `старт` найдёт `ООО СТАРТ`. Пробелы, `%`, `_` и прочие символы воспринимаются буквально. |
 | `organization_missing` | без фильтра | true — только NULL organization; false — только заполненные. true несовместим с organization (422). |
 | `product_id` | без фильтра | Точный идентификатор товара. |
 | `lifecycle_status` | все состояния | registered, active, shipped, error, deactivated. |
@@ -32,6 +32,7 @@
 ```text
 /api/kiz-reports/summary
 /api/kiz-reports/summary?organization_missing=true
+/api/kiz-reports/summary?organization=старт
 /api/kiz-reports/summary?organization=СТАРТ&group_by=product_id,lifecycle_status
 /api/kiz-reports/summary?group_by=organization&group_by=product_id&limit=50&offset=0
 /api/kiz-reports/summary?lifecycle_status=active&group_by=location_code,container_id

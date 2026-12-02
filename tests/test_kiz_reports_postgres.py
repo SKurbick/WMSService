@@ -190,6 +190,44 @@ async def test_organization_product_origin_and_status_filters(report_scope):
     assert response["items"][0]["group"]["organization"] == "ВЕКТОР"
 
 
+@pytest.mark.parametrize("search", ["старт", "СтАрТ", "стар", "ооо старт"])
+async def test_organization_search_matches_substring_case_insensitively(kiz_pool, report_scope, search):
+    async with kiz_pool.acquire() as connection:
+        await connection.execute(
+            "INSERT INTO wms.kiz(kiz_code,product_id,organization,lifecycle_status,origin_type,created_by) "
+            "VALUES ('REPORT-SEARCH','testwild','ООО СТАРТ','registered','warehouse_assignment','tester')"
+        )
+    response = await fetch_summary(report_scope, {"organization": search, "limit": 1})
+    assert response["filters"]["organization"] == search
+    expected_count = 1 if search == "ооо старт" else 7
+    assert response["totals"]["total_count"] == expected_count
+    assert response["total_groups"] == (1 if search == "ооо старт" else 3)
+    assert len(response["items"]) == 1
+    complete = await fetch_summary(report_scope, {"organization": search})
+    assert {item["group"]["organization"] for item in complete["items"]} == (
+        {"ООО СТАРТ"} if search == "ооо старт" else {"СТАРТ", "ООО СТАРТ"}
+    )
+    filtered = await fetch_summary(
+        report_scope,
+        {"organization": search, "organization_missing": "false", "lifecycle_status": "registered"},
+    )
+    assert filtered["totals"]["total_count"] == (1 if search == "ооо старт" else 2)
+
+
+@pytest.mark.parametrize("search", ["%", "_", "!", "\\", "50%_!\\"])
+async def test_organization_search_treats_pattern_characters_literally(kiz_pool, report_scope, search):
+    organization = "ООО 50%_!\\ СТАРТ"
+    async with kiz_pool.acquire() as connection:
+        await connection.execute(
+            "INSERT INTO wms.kiz(kiz_code,product_id,organization,lifecycle_status,origin_type,created_by) "
+            "VALUES ('REPORT-LITERAL','testwild',$1,'registered','warehouse_assignment','tester')",
+            organization,
+        )
+    response = await fetch_summary(report_scope, {"organization": search})
+    assert response["totals"]["total_count"] == 1
+    assert response["items"][0]["group"]["organization"] == organization
+
+
 async def test_location_scope_includes_loose_and_container_current_holder(report_scope):
     response = await fetch_summary(
         report_scope,
@@ -235,7 +273,8 @@ async def test_container_id_qr_filters_and_grouping(report_scope):
         {"location_code": "missing"},
         {"container_id": 999999},
         {"origin_reference": "missing"},
-        {"organization": "старт"},
+        {"organization": "страт"},
+        {"organization": "ооо  старт"},
         {"organization": "' OR TRUE --"},
     ],
 )

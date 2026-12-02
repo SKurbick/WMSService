@@ -19,7 +19,7 @@ WITH filtered AS (
     LEFT JOIN wms.locations loose_location ON loose_location.location_id = k.location_id
     LEFT JOIN wms.containers c ON c.container_id = k.container_id
     LEFT JOIN wms.locations container_location ON container_location.location_id = c.location_id
-    WHERE ($1::text IS NULL OR k.organization = $1)
+    WHERE ($1::text IS NULL OR k.organization ILIKE $1 ESCAPE '!')
       AND ($2::boolean IS NULL OR (k.organization IS NULL) = $2)
       AND ($3::text IS NULL OR k.product_id = $3)
       AND ($4::text IS NULL OR k.lifecycle_status = $4)

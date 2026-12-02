@@ -8,8 +8,13 @@ class KizReportRepository:
         self.pool = pool
 
     async def summarize(self, connection, query):
+        organization_pattern = None
+        if query.organization is not None:
+            # Treat user input literally, including LIKE wildcards and the escape character.
+            escaped = query.organization.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            organization_pattern = f"%{escaped}%"
         arguments = (
-            query.organization,
+            organization_pattern,
             query.organization_missing,
             query.product_id,
             query.lifecycle_status,

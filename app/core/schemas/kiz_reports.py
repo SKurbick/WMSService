@@ -20,7 +20,9 @@ KizGroupDimension = Literal[
 
 class KizSummaryFilters(BaseModel):
     organization: str | None = Field(
-        None, min_length=1, description="Точное значение organization; регистр значим."
+        None,
+        min_length=1,
+        description="Поиск по подстроке organization без учёта регистра. Пробелы и спецсимволы %, _ воспринимаются буквально.",
     )
     organization_missing: bool | None = Field(
         None,
