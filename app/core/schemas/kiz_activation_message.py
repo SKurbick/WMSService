@@ -21,7 +21,7 @@ Text200 = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 class ActivationContainer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     qr_code: Text100
-    kiz_codes: list[KizCode] = Field(min_length=1, max_length=1000)
+    kiz_codes: list[KizCode] = Field(min_length=1)
 
     @field_validator("qr_code")
     @classmethod
@@ -35,8 +35,8 @@ class ActivationContainer(BaseModel):
 class ActivationItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     product_id: Annotated[str, StringConstraints(min_length=1, max_length=50)]
-    quantity: int = Field(strict=True, ge=1, le=1000)
-    kiz_codes: list[KizCode] = Field(min_length=1, max_length=1000)
+    quantity: int = Field(strict=True, ge=1)
+    kiz_codes: list[KizCode] = Field(min_length=1)
 
     @field_validator("product_id")
     @classmethod
@@ -77,8 +77,6 @@ class KizActivationMessage(BaseModel):
 
     @model_validator(mode="after")
     def validate_allocation(self):
-        if len(self.kiz_codes) > 1000:
-            raise ValueError("Операция не может содержать более 1000 КИЗов")
         if len(set(self.kiz_codes)) != len(self.kiz_codes):
             raise ValueError("КИЗ повторяется в списке активации")
         qrs = [container.qr_code for container in self.containers]

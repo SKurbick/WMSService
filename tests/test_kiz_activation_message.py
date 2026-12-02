@@ -76,6 +76,35 @@ def test_loose_activation_uses_items_and_does_not_require_containers():
     assert "kiz_codes" not in data.model_dump()
 
 
+@pytest.mark.parametrize("count", [1001, 2920])
+def test_large_activation_item_and_container_are_accepted(count):
+    codes = [f"BULK-{index:08d}" for index in range(count)]
+    data = KizActivationMessage.model_validate(
+        payload(
+            items=[{"product_id": "testwild", "quantity": count, "kiz_codes": codes}],
+            containers=[{"qr_code": "BOX", "kiz_codes": codes}],
+        )
+    )
+    assert data.items[0].quantity == count
+    assert data.kiz_codes == data.containers[0].kiz_codes == codes
+
+
+def test_large_total_across_several_items_is_accepted():
+    data = KizActivationMessage.model_validate(
+        payload(
+            items=[
+                {
+                    "product_id": product,
+                    "quantity": 600,
+                    "kiz_codes": [f"{product}-{index:08d}" for index in range(600)],
+                }
+                for product in ("sku-a", "sku-b")
+            ]
+        )
+    )
+    assert len(data.kiz_codes) == 1200
+
+
 def test_normalization_and_canonical_order():
     first = payload(containers=[{"qr_code": "A", "kiz_codes": ["K2", "K1"]}])
     second = payload(

@@ -85,6 +85,84 @@ async def test_loose_activation_never_creates_physical_stock(activation_scope, k
         assert await conn.fetchval("SELECT sum(quantity) FROM wms.inventory") == 3
 
 
+@pytest.mark.parametrize("packing_failure", [False, True])
+async def test_large_activation_and_packing_are_atomic_and_replayable(
+    activation_scope, kiz_pool, monkeypatch, packing_failure
+):
+    service, location = activation_scope
+    codes = [f"BULK-{index:08d}" for index in range(1201)]
+    async with kiz_pool.acquire() as conn:
+        await conn.executemany(
+            "INSERT INTO wms.kiz(kiz_code,product_id,lifecycle_status,origin_type,origin_reference,created_by) "
+            "VALUES ($1,'activation-sku','registered','receipt_import','bulk-doc','test')",
+            [(code,) for code in codes],
+        )
+    await receive(kiz_pool, location, quantity=len(codes))
+    container_id = await create_container(kiz_pool, location, "BOX-BULK")
+    data = payload(
+        location, kiz_codes=codes, containers=[{"qr_code": "BOX-BULK", "kiz_codes": codes}]
+    )
+    if packing_failure:
+        from app.core.exceptions import ContainerOperationConflictError
+
+        async def fail_after_packing(name):
+            if name == "after_contents_update":
+                raise ContainerOperationConflictError("Тестовый отказ после упаковки")
+
+        monkeypatch.setattr(service.fill, "_checkpoint", fail_after_packing)
+    result = await deliver(service, data)
+    if packing_failure:
+        assert result["status"] == "rejected", result
+        async with kiz_pool.acquire() as conn:
+            assert (
+                await conn.fetchval("SELECT count(*) FROM wms.kiz WHERE lifecycle_status='active'")
+                == 0
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM wms.kiz_events WHERE event_type='activated'"
+                )
+                == 0
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM wms.kiz_operations WHERE operation_type='activate'"
+                )
+                == 0
+            )
+            assert await conn.fetchval("SELECT count(*) FROM wms.container_operations") == 0
+            assert (
+                await conn.fetchval(
+                    "SELECT status FROM wms.containers WHERE container_id=$1", container_id
+                )
+                == "empty"
+            )
+            assert await conn.fetchval(
+                "SELECT sum(quantity) FROM wms.inventory WHERE container_code IS NULL"
+            ) == len(codes)
+            assert await conn.fetchval("SELECT count(*) FROM wms.movements") == 1
+        return
+    assert result["status"] == "applied", result
+    assert result["result"]["activation"]["activated_count"] == len(codes)
+    assert result["result"]["loose_kiz_codes"] == []
+    replay = await deliver(service, data)
+    assert replay["result"] == result["result"]
+    async with kiz_pool.acquire() as conn:
+        assert await conn.fetchval(
+            "SELECT count(*) FROM wms.kiz WHERE lifecycle_status='active' AND container_id=$1",
+            container_id,
+        ) == len(codes)
+        assert await conn.fetchval(
+            "SELECT count(*) FROM wms.kiz_events WHERE event_type='activated'"
+        ) == len(codes)
+        assert await conn.fetchval("SELECT sum(quantity) FROM wms.inventory") == len(codes)
+        assert await conn.fetchval(
+            "SELECT quantity FROM wms.inventory WHERE container_code='BOX-BULK'"
+        ) == len(codes)
+        assert await conn.fetchval("SELECT count(*) FROM wms.movements") == 3
+        assert await conn.fetchval("SELECT count(*) FROM wms.check_kiz_holder_integrity()") == 0
+
+
 async def test_partial_packing_and_replay_preserve_stock(activation_scope, kiz_pool):
     service, location = activation_scope
     await receive(kiz_pool, location)
