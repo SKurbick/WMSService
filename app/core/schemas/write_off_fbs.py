@@ -2,7 +2,7 @@
 
 import datetime
 from typing import List, Optional
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 from app.core.kiz_code import KizCode, KIZ_CODE_DESCRIPTION
 
 
@@ -35,6 +35,8 @@ class ShipmentOfGoodsUpdate(BaseModel):
 class WriteOffAccordingToFBS(ShipmentOfGoodsUpdate):
     assembly_tasks: List[str]
     kiz_bindings: Optional[List[KizBinding]] = None
+    # Internal ingress evidence; never accepted from or exposed in the wire schema.
+    _task_input_errors: dict[str, dict] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_task_contract(self):

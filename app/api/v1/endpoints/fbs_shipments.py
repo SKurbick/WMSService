@@ -30,6 +30,7 @@ from app.core.schemas.fbs_shipment import (
     RetryResultItem,
 )
 from app.core.schemas.write_off_fbs import WriteOffAccordingToFBS
+from app.core.services.fbs_input_validation import parse_fbs_items
 from app.handlers.write_off_fbs_handler import (
     _calc_next_retry_at,
     _process_shipment_group,
@@ -266,7 +267,9 @@ def _parse_retry_raw_message(raw_message: Any) -> List[dict]:
 
 def _parse_retry_items(raw_message: Any) -> tuple[List[dict], List[WriteOffAccordingToFBS]]:
     parsed_raw = _parse_retry_raw_message(raw_message)
-    items = [WriteOffAccordingToFBS(**item) for item in parsed_raw]
+    items = parse_fbs_items(
+        parsed_raw, partial=settings.FBS_TASK_PROCESSING_MODE == "task_level"
+    )
     return parsed_raw, items
 
 
@@ -411,7 +414,10 @@ async def list_shipments(
         "Принимает тот же JSON-массив FBS-позиций, что RabbitMQ consumer, "
         "сохраняет исходное сообщение с source=http_api и передаёт его "
         "в общий pipeline списания. Синтаксически корректный JSON сохраняется "
-        "до доменной валидации."
+        "до доменной валидации. В task_level ошибки отдельных идентифицируемых "
+        "KIZ-привязок сохраняются по СЗ, остальные СЗ обрабатываются независимо. "
+        "При списанных СЗ и постоянных ошибках item.status=failed, "
+        "task_resolution_status=partially_completed; физические эффекты — в task results."
     ),
     responses={
         201: {

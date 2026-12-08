@@ -187,19 +187,20 @@ async def test_unknown_kiz_is_retryable_without_movements():
     unknown["kiz_id"] = None
     repository = FakeRepository({"1": unknown})
 
-    with pytest.raises(FbsKizProcessingError) as caught:
-        await FbsKizShipmentService(repository).process(
-            FakeConnection(),
-            shipment_id=1,
-            product_id="p1",
-            author="operator",
-            fbs_location_code="PUSHKINO-ФБС",
-            results=[result("1")],
-            new_tasks=["1"],
-        )
+    results = [result("1")]
+    movements = await FbsKizShipmentService(repository).process(
+        FakeConnection(),
+        shipment_id=1,
+        product_id="p1",
+        author="operator",
+        fbs_location_code="PUSHKINO-ФБС",
+        results=results,
+        new_tasks=["1"],
+    )
 
-    assert caught.value.error_code == "KIZ_NOT_REGISTERED"
-    assert caught.value.retryable is True
+    assert movements == []
+    assert results[0]["outcome"] == "pending_retry"
+    assert results[0]["last_error"].startswith("KIZ_NOT_REGISTERED:")
     assert repository.movements == []
 
 
@@ -207,19 +208,20 @@ async def test_unknown_kiz_is_retryable_without_movements():
 async def test_contained_kiz_is_controlled_permanent_failure():
     repository = FakeRepository({"1": binding("1", "K1", "active", container_id=99)})
 
-    with pytest.raises(FbsKizProcessingError) as caught:
-        await FbsKizShipmentService(repository).process(
-            FakeConnection(),
-            shipment_id=1,
-            product_id="p1",
-            author="operator",
-            fbs_location_code="PUSHKINO-ФБС",
-            results=[result("1")],
-            new_tasks=["1"],
-        )
+    results = [result("1")]
+    movements = await FbsKizShipmentService(repository).process(
+        FakeConnection(),
+        shipment_id=1,
+        product_id="p1",
+        author="operator",
+        fbs_location_code="PUSHKINO-ФБС",
+        results=results,
+        new_tasks=["1"],
+    )
 
-    assert caught.value.error_code == "KIZ_CONTAINER_SHIPMENT_UNSUPPORTED"
-    assert caught.value.retryable is False
+    assert movements == []
+    assert results[0]["outcome"] == "failed"
+    assert results[0]["last_error"].startswith("KIZ_CONTAINER_SHIPMENT_UNSUPPORTED:")
     assert repository.movements == []
 
 
@@ -299,18 +301,20 @@ async def test_one_source_shortage_rejects_whole_group_before_writes():
 async def test_terminal_kiz_is_controlled_failure_without_writes():
     repository = FakeRepository({"1": binding("1", "K1", "shipped")})
 
-    with pytest.raises(FbsKizProcessingError) as caught:
-        await FbsKizShipmentService(repository).process(
-            FakeConnection(),
-            shipment_id=1,
-            product_id="p1",
-            author="operator",
-            fbs_location_code="PUSHKINO-ФБС",
-            results=[result("1")],
-            new_tasks=["1"],
-        )
+    results = [result("1")]
+    movements = await FbsKizShipmentService(repository).process(
+        FakeConnection(),
+        shipment_id=1,
+        product_id="p1",
+        author="operator",
+        fbs_location_code="PUSHKINO-ФБС",
+        results=results,
+        new_tasks=["1"],
+    )
 
-    assert caught.value.error_code == "KIZ_TERMINAL"
+    assert movements == []
+    assert results[0]["outcome"] == "failed"
+    assert results[0]["last_error"].startswith("KIZ_TERMINAL:")
     assert repository.movements == []
 
 

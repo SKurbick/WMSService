@@ -541,6 +541,25 @@ class FbsShipmentRepository:
                 result.get("source_container_id"),
             )
 
+    async def get_input_validation_errors(
+        self, conn: Connection, *, item_ids: Sequence[int]
+    ) -> dict[tuple[int, int], dict]:
+        rows = await conn.fetch(
+            """
+            SELECT item_id, occurrence_index, details->'input_validation_error' AS error
+            FROM wms.fbs_shipment_task_results
+            WHERE item_id = ANY($1::bigint[])
+              AND details ? 'input_validation_error'
+            """,
+            list(item_ids),
+        )
+        return {
+            (row["item_id"], row["occurrence_index"]): (
+                json.loads(row["error"]) if isinstance(row["error"], str) else row["error"]
+            )
+            for row in rows
+        }
+
     async def has_kiz_bindings(self, conn: Connection, *, assembly_tasks: Sequence[str]) -> bool:
         return await conn.fetchval(
             """

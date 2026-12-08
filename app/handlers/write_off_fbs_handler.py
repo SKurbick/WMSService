@@ -25,6 +25,7 @@ from app.core.exceptions import (
     FbsKizProcessingError,
 )
 from app.core.services.fbs_kiz_shipment_service import FbsKizShipmentService
+from app.core.services.fbs_input_validation import prepare_fbs_items
 from app.infrastructure.database.repositories.fbs_kiz_repository import FbsKizRepository
 from app.infrastructure.database.repositories.movement_repository import MovementRepository
 from app.infrastructure.database.repositories.location_repository import LocationRepository
@@ -257,6 +258,11 @@ async def _classify_task_occurrences(
     written_occurrences = await shipment_repo.get_written_task_occurrences(
         conn, item_ids=[row["item_id"] for row in locked_items]
     )
+    input_errors = {}
+    if hasattr(shipment_repo, "get_input_validation_errors"):
+        input_errors = await shipment_repo.get_input_validation_errors(
+            conn, item_ids=[row["item_id"] for row in locked_items]
+        )
 
     owners: dict[str, dict] = {}
     new_tasks: list[str] = []
@@ -300,8 +306,17 @@ async def _classify_task_occurrences(
                 outcome="inconsistent", reason="СЗ отсутствует в реестре WMS после регистрации"
             )
         elif not states[task_id]:
-            result.update(outcome="new", reason="Новое СЗ подготовлено к списанию")
-            new_tasks.append(task_id)
+            error = input_errors.get(occurrence_key)
+            if error is not None:
+                result.update(
+                    outcome="failed",
+                    reason="Некорректная привязка СЗ во входном сообщении",
+                    last_error=f"{error['code']}: {error['message']}",
+                    details={"input_validation_error": error},
+                )
+            else:
+                result.update(outcome="new", reason="Новое СЗ подготовлено к списанию")
+                new_tasks.append(task_id)
         elif task_id in confirmed_links:
             link = confirmed_links[task_id]
             result.update(
@@ -371,6 +386,8 @@ async def _save_task_level_item_states(
     for row in locked_items:
         item_results = by_item.get(row["item_id"], [])
         status, resolution, error = _item_task_state(item_results)
+        if any(result.get("details", {}).get("retry_exhausted") for result in item_results):
+            status = "retry_exhausted"
         if item_status_override is not None:
             status = item_status_override
         # Preserve the legacy contract: movement_id is exposed only by a
@@ -515,6 +532,12 @@ async def _process_shipment_group_task_level(
                 reason="СЗ списано текущим movement",
             )
 
+    written_tasks = {
+        result["task_id"]
+        for result in results
+        if result["outcome"] == "written_off"
+        and not result["details"].get("preserved_from_previous_attempt")
+    }
     claimed = (
         await shipment_repo.mark_assembly_tasks_shipped(
             conn,
@@ -525,14 +548,23 @@ async def _process_shipment_group_task_level(
                 and not result["details"].get("preserved_from_previous_attempt")
             ],
         )
-        if new_tasks
+        if written_tasks
         else set()
     )
-    if claimed != set(new_tasks):
+    if claimed != written_tasks:
         raise AssemblyTasksAlreadyProcessedError(
-            f"Не удалось атомарно захватить новые СЗ: expected={sorted(new_tasks)}, "
+            f"Не удалось атомарно захватить новые СЗ: expected={sorted(written_tasks)}, "
             f"updated={sorted(claimed)}"
         )
+
+    # Per-unit retryable failures no longer raise out of the physical transaction.
+    # Keep the existing bounded retry contract also for these local failures.
+    limits = {row["item_id"]: row["max_retries"] for row in locked_items}
+    if retry_count is not None:
+        for result in results:
+            if result["outcome"] == "pending_retry" and retry_count >= limits[result["item_id"]]:
+                result.update(outcome="failed", reason="Исчерпаны попытки списания СЗ")
+                result["details"]["retry_exhausted"] = True
 
     await shipment_repo.upsert_task_results(conn, results=results)
     await _save_task_level_item_states(
@@ -542,6 +574,11 @@ async def _process_shipment_group_task_level(
         shipment_repo=shipment_repo,
         movement_id=movement_id,
         retry_count=retry_count,
+        next_retry_at=(
+            _calc_next_retry_at(retry_count or 0)
+            if any(result["outcome"] == "pending_retry" for result in results)
+            else None
+        ),
         multi_source=len(movements) > 1,
     )
     shipment_id = shipment_ids.pop()
@@ -721,6 +758,9 @@ async def handle_write_off_fbs(
     movement_service = MovementService(movement_repo, location_repo)
     fbs_kiz_repo = FbsKizRepository()
 
+    if settings.FBS_TASK_PROCESSING_MODE == "task_level":
+        items = prepare_fbs_items(items)
+
     grouped_items = _group_items(items)
 
     if len(grouped_items) < len(items):
@@ -752,6 +792,34 @@ async def handle_write_off_fbs(
                     for item, item_id in zip(items, item_ids)
                 ],
             )
+            if settings.FBS_TASK_PROCESSING_MODE == "task_level":
+                # Persist errors before the physical attempt, so a failed movement
+                # or a later item/worker retry cannot turn a blocked KIZ into an
+                # ordinary unmarked unit. Corrected messages create new items.
+                input_results = []
+                for item, item_id in zip(items, item_ids):
+                    for index, task_id in enumerate(item.assembly_tasks):
+                        error = item._task_input_errors.get(task_id)
+                        if task_id in binding_errors:
+                            exc = binding_errors[task_id]
+                            error = {"code": exc.error_code, "message": str(exc)}
+                        if error is not None:
+                            input_results.append(
+                                {
+                                    "shipment_id": shipment_id,
+                                    "item_id": item_id,
+                                    "occurrence_index": index,
+                                    "task_id": task_id,
+                                    "product_id": item.product_id,
+                                    "outcome": "failed",
+                                    "effect_quantity": 0,
+                                    "reason": "Некорректная привязка СЗ во входном сообщении",
+                                    "last_error": f"{error['code']}: {error['message']}",
+                                    "details": {"input_validation_error": error},
+                                }
+                            )
+                if input_results:
+                    await shipment_repo.upsert_task_results(conn, results=input_results)
 
     logger.info(f"Shipment items созданы | shipment_id={shipment_id} | items={len(item_ids)}")
 

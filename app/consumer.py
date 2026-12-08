@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-from typing import List
 
 import aio_pika
 from pydantic import ValidationError
@@ -19,7 +18,7 @@ from app.infrastructure.database.repositories.kiz_import_repository import KizIm
 from app.core.services.kiz_import_service import KizImportService
 from app.core.exceptions import KizImportBusinessError
 from app.handlers.write_off_fbs_handler import handle_write_off_fbs
-from app.core.schemas.write_off_fbs import WriteOffAccordingToFBS
+from app.core.services.fbs_input_validation import parse_fbs_items
 from app.core.enums import FbsShipmentSource
 
 logger = logging.getLogger(__name__)
@@ -68,8 +67,10 @@ async def consume_fbs_queue(*, queue_name: str, source: FbsShipmentSource) -> No
 
             await message.ack()
             try:
-                items: List[WriteOffAccordingToFBS] = [WriteOffAccordingToFBS(**i) for i in raw]
-            except ValidationError as e:
+                items = parse_fbs_items(
+                    raw, partial=settings.FBS_TASK_PROCESSING_MODE == "task_level"
+                )
+            except (ValidationError, ValueError, TypeError) as e:
                 logger.error(
                     f"Ошибка валидации | shipment_id={shipment_id} | source={source.value} | error={e}"
                 )

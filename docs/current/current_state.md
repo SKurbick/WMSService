@@ -218,7 +218,9 @@ Changed/physical/movement fields намеренно отсутствуют: ст
 - `POST /api/fbs-shipments` принимает непустой JSON-массив существующей схемы
   `WriteOffAccordingToFBS`.
 - Синтаксически корректный payload сохраняется до доменной валидации с
-  `source=http_api`; ошибка схемы сохраняется как `validation_failed`.
+  `source=http_api`; ошибка структуры или базового quantity/tasks-контракта
+  сохраняется как `validation_failed`. В `task_level` идентифицируемые ошибки
+  KIZ-привязок сохраняются по СЗ, остальные валидные СЗ могут списаться.
 - Валидный payload синхронно использует общий `handle_write_off_fbs`, включая
   группировку, транзакционную обработку product group, movements и retry.
 - DB constraint для `http_api` применяется владельцем БД вручную.
@@ -275,6 +277,21 @@ capacity считается отдельно по product, operation/result ид
   результаты, агрегаты и устойчивые пары `(movement_id, movement_created_at)`.
 - Исторический backfill не выполняется; пустой результат для старого shipment не
   означает, что он не обрабатывался.
+### Частичная валидация КИЗ (2026-12-07)
+
+Общий parser очереди, HTTP и raw retry блокирует все СЗ с одним нормализованным
+КИЗом у разных СЗ, включая разные позиции сообщения. Валидные СЗ проходят обычные
+проверки и product-group транзакцию. Ошибки сохраняются до физической попытки в
+`fbs_shipment_task_results.details.input_validation_error` и учитываются при retry.
+Исправленные привязки передаются новым сообщением; успешные списания пропускаются.
+
+При частичном результате `item.status=failed` не означает отсутствия расхода:
+для сочетания успешных списаний и постоянных ошибок
+`task_resolution_status=partially_completed`, а движения находятся в task results.
+Миграция и новые настройки не нужны. Consumer, HTTP API и retry worker должны
+использовать одну версию; это описание реализации не подтверждает её выкладку.
+[Транзакции, аудит и ограничения выкладки](../flows/fbs_transaction_boundary.md).
+
 ## FBS KIZ Stage 1 (2026-10-02)
 
 FBS task-level flow принимает optional `kiz_bindings` без изменения `assembly_tasks`.

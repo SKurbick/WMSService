@@ -14,6 +14,46 @@ class FbsKizShipmentService:
     def __init__(self, repository: FbsKizRepository):
         self.repository = repository
 
+    @staticmethod
+    def _unit_source(binding, product_id: str, fbs_location_id: int) -> tuple[str, int]:
+        if binding is None:
+            return "fbs_zone", fbs_location_id
+        if binding["kiz_id"] is None:
+            raise FbsKizProcessingError(
+                f"КИЗ ещё не зарегистрирован: {binding['kiz_code']}",
+                error_code="KIZ_NOT_REGISTERED",
+                retryable=True,
+            )
+        if binding["product_id"] != product_id or binding["kiz_product_id"] != product_id:
+            raise FbsKizProcessingError(
+                f"KIZ '{binding['kiz_code']}' не соответствует product '{product_id}'",
+                error_code="KIZ_PRODUCT_MISMATCH",
+            )
+        lifecycle = binding["lifecycle_status"]
+        if lifecycle == "registered":
+            if binding["location_id"] is not None or binding["container_id"] is not None:
+                raise FbsKizProcessingError(
+                    f"Registered KIZ '{binding['kiz_code']}' имеет holder",
+                    error_code="KIZ_CONFLICT",
+                )
+            return "fbs_zone", fbs_location_id
+        if lifecycle == "active":
+            if binding["container_id"] is not None:
+                raise FbsKizProcessingError(
+                    f"KIZ '{binding['kiz_code']}' находится в container",
+                    error_code="KIZ_CONTAINER_SHIPMENT_UNSUPPORTED",
+                )
+            if binding["location_id"] is None:
+                raise FbsKizProcessingError(
+                    f"Active KIZ '{binding['kiz_code']}' не имеет loose holder",
+                    error_code="KIZ_CONFLICT",
+                )
+            return "active_loose", binding["location_id"]
+        raise FbsKizProcessingError(
+            f"KIZ '{binding['kiz_code']}' имеет lifecycle '{lifecycle}'",
+            error_code="KIZ_TERMINAL",
+        )
+
     async def process(
         self,
         connection: Connection,
@@ -26,21 +66,8 @@ class FbsKizShipmentService:
         new_tasks: list[str],
         binding_errors: dict[str, FbsKizProcessingError] | None = None,
     ) -> list[dict[str, Any]]:
-        if binding_errors:
-            task_id = sorted(binding_errors, key=int)[0]
-            raise binding_errors[task_id]
-
         bindings = await self.repository.lock_bindings(connection, new_tasks)
         fbs_location = await self.repository.get_location_by_code(connection, fbs_location_code)
-
-        unknown = [bindings[task] for task in new_tasks if task in bindings and bindings[task]["kiz_id"] is None]
-        if unknown:
-            codes = ", ".join(sorted(binding["kiz_code"] for binding in unknown))
-            raise FbsKizProcessingError(
-                f"KIZ ещё не зарегистрированы: {codes}",
-                error_code="KIZ_NOT_REGISTERED",
-                retryable=True,
-            )
 
         task_units: list[dict[str, Any]] = []
         location_ids = {fbs_location["location_id"]}
@@ -49,43 +76,21 @@ class FbsKizShipmentService:
                 continue
             task_id = result["task_id"]
             binding = bindings.get(task_id)
-            if binding is None:
-                source_kind = "fbs_zone"
-                source_location_id = fbs_location["location_id"]
-            else:
-                if binding["product_id"] != product_id or binding["kiz_product_id"] != product_id:
-                    raise FbsKizProcessingError(
-                        f"KIZ '{binding['kiz_code']}' не соответствует product '{product_id}'",
-                        error_code="KIZ_PRODUCT_MISMATCH",
-                    )
-                lifecycle = binding["lifecycle_status"]
-                if lifecycle == "registered":
-                    if binding["location_id"] is not None or binding["container_id"] is not None:
-                        raise FbsKizProcessingError(
-                            f"Registered KIZ '{binding['kiz_code']}' имеет holder",
-                            error_code="KIZ_CONFLICT",
-                        )
-                    source_kind = "fbs_zone"
-                    source_location_id = fbs_location["location_id"]
-                elif lifecycle == "active":
-                    if binding["container_id"] is not None:
-                        raise FbsKizProcessingError(
-                            f"KIZ '{binding['kiz_code']}' находится в container",
-                            error_code="KIZ_CONTAINER_SHIPMENT_UNSUPPORTED",
-                        )
-                    if binding["location_id"] is None:
-                        raise FbsKizProcessingError(
-                            f"Active KIZ '{binding['kiz_code']}' не имеет loose holder",
-                            error_code="KIZ_CONFLICT",
-                        )
-                    source_kind = "active_loose"
-                    source_location_id = binding["location_id"]
-                else:
-                    raise FbsKizProcessingError(
-                        f"KIZ '{binding['kiz_code']}' имеет lifecycle '{lifecycle}'",
-                        error_code="KIZ_TERMINAL",
-                    )
-                location_ids.add(source_location_id)
+            try:
+                if task_id in (binding_errors or {}):
+                    raise binding_errors[task_id]
+                source_kind, source_location_id = self._unit_source(
+                    binding, product_id, fbs_location["location_id"]
+                )
+            except FbsKizProcessingError as error:
+                result.update(
+                    outcome="pending_retry" if error.retryable else "failed",
+                    effect_quantity=0,
+                    reason="СЗ не прошло проверку КИЗ",
+                    last_error=f"{error.error_code}: {error}",
+                )
+                continue
+            location_ids.add(source_location_id)
 
             unit = {
                 "task_id": task_id,
@@ -96,6 +101,9 @@ class FbsKizShipmentService:
                 "source_location_id": source_location_id,
             }
             task_units.append(unit)
+
+        if not task_units:
+            return []
 
         locations = await self.repository.get_locations(connection, list(location_ids))
         if set(locations) != location_ids:
@@ -117,8 +125,7 @@ class FbsKizShipmentService:
             physical = Decimal(state["physical"])
             identified = int(state["identified"])
             selected_active = sum(
-                unit["binding"] is not None
-                and unit["binding"]["lifecycle_status"] == "active"
+                unit["binding"] is not None and unit["binding"]["lifecycle_status"] == "active"
                 for unit in units
             )
             if physical < len(units) or physical - len(units) < identified - selected_active:

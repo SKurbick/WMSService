@@ -62,6 +62,7 @@ kiz_steps_tests.md
 
 # Локальные списки СЗ и сгенерированные retry payload'ы FBS.
 /*-fbs2.txt
+/wild*-fbs2-sz-from-*.txt
 /*-нехватает.txt
 /fbs2-*-retry-*.json
 /fbs2_missing_kiz_*.txt

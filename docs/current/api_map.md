@@ -147,6 +147,18 @@
 - `POST /api/fbs-shipments/retry` - массовая переобработка validation_failed.
 - `POST /api/fbs-shipments/{shipment_id}/retry` - переобработка одной записи.
 
+В `task_level` POST и raw retry используют частичную валидацию KIZ-привязок:
+все СЗ с конфликтующим нормализованным КИЗом блокируются, остальные проходят
+обычный flow. Ошибки структуры/quantity/tasks по-прежнему дают `validation_failed`.
+После HTTP 201 проверяйте items и task results: при частичном списании с постоянными
+ошибками item имеет `status=failed`, `task_resolution_status=partially_completed`,
+`movement_id=null`. Фактический расход отражается в task results:
+`outcome=written_off`, `effect_quantity=1` и точной паре movement ID/времени.
+`duplicate_skipped` с подтверждённым движением означает ранее учтённый расход.
+Item retry сохраняет входные ошибки; для исправленных привязок нужно новое сообщение.
+Маршруты и поля ответов не добавляются; legacy сохраняет строгую валидацию.
+[Подробности и порядок выкладки](../flows/fbs_transaction_boundary.md).
+
 ## FBS source и item retry (2026-06-14)
 
 - `GET /api/fbs-shipments?source=standard|external_detected|http_api` - фильтр истории по источнику.

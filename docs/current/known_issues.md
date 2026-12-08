@@ -210,3 +210,91 @@ explicit transfer/ship и FBS KIZ Stage 1 доступны в объединён
 - `container_code` остаётся text reference без FK; B4 audit-summary обнаруживает orphan values.
 - `sync_container_to_inventory()` остаётся compatibility trigger для controlled fill suppression;
   прямой active-content insert не является supported API и упадёт на B4 movement guard.
+
+## Аудит учёта партий — 2026-12-04
+
+Статус: анализ кода и SQL в репозитории; production runtime не проверялся.
+Запрос: развить разделение физического товара без КИЗ по `batch_number`, включая
+контейнеры. Источник значения партии намеренно не выбран; привязка к GUID документа
+не является принятым решением. Это аудит, а не изменение бизнес-правил.
+
+### Существующая основа
+
+- `inventory` различает `(product_id, location_id, status, batch_number, container_code)`;
+  `container_contents` — `(container_id, product_id, batch_number, status)`.
+  Уникальность использует `NULLS NOT DISTINCT`: остаток без партии отдельный.
+- `movements`, `task_items`, `container_operation_items` содержат `batch_number`.
+  В базовой DDL физические поля партии имеют тип `varchar(50)`.
+  Отдельного справочника партий и FK на партию в исследованной модели нет.
+- Generic movements передают партию в SQL и работают только с россыпью.
+  Контейнерные fill/extract/move/unpack-all сохраняют партию в movements и составе,
+  используют транзакции, блокировки и idempotency keys. Вложенность не заменяет
+  партию: товар учитывается в непосредственном контейнере.
+- SQL контейнерных операций сравнивает партии через `IS NOT DISTINCT FROM`.
+  Один контейнер может содержать несколько партий одного SKU.
+- Task stock selection и movements передают точную партию; `null` означает
+  остаток без партии, а не выбор любой партии. Suggestions сортируют остатки по
+  `inventory.created_at` внутри запрошенного product/batch scope; это не выбор
+  старейшей партии из всех партий и не FEFO.
+- Детальные inventory/container views и movements возвращают партию;
+  системная сверка и пересчёт группируют ledger по партии. Дневная история,
+  turnover и мягкие резервы агрегируют SKU без разделения на партии.
+
+### Ограничения и дефекты перед расширением
+
+1. **Смешанный SKU: партии и активные КИЗ.**
+   `ContainerFillService.fill_in_transaction` и `ContainerExtractService.extract`
+   вычитают count всех active КИЗ SKU в holder из physical конкретной партии,
+   хотя active КИЗ обеспечиваются только `batch_number IS NULL`.
+   Пример: партия A = 5 единиц и отдельный остаток без партии с 2 active КИЗ;
+   запрос упаковки/извлечения всех 5 единиц A отклоняется проверкой `5 - 2 < 5`.
+   Это ложный дефицит, найденный по коду; DB-воспроизведение ещё требуется.
+2. **Перемещение смешанного контейнера.**
+   `ContainerMoveService._move_in_transaction` возвращает `KIZ_BATCH_NOT_SUPPORTED`,
+   если есть content с non-null batch и active КИЗ того же SKU в контейнере,
+   даже при наличии отдельного корректного content без партии для этих КИЗ.
+   Проверка применяется также к контейнерам при перемещении дерева.
+   Unpack-all группирует КИЗ только с content без партии; аналогичного blanket
+   запрета в его коде нет. Нужен согласованный регрессионный сценарий.
+3. **FBS не выбирает партии.** Обе ветки создания `MovementCreate` в
+   `write_off_fbs_handler.py` оставляют batch/container `None`.
+   KIZ shipment использует точный available loose scope без партии.
+   Партийный остаток не является автоматическим источником этих списаний.
+   Прямое списание из контейнера также не реализовано этим flow.
+4. **Комплектация и пересортица.** `queries/kit_operations.py` и
+   `queries/re_sorting_operations.py` расходуют только available loose stock
+   с `batch_number IS NULL`; создаваемые результаты также без партии.
+   Сохранение происхождения при преобразовании SKU требует отдельного правила.
+5. **Пустая строка и NULL.** Container schema допускает `batch_number=''`,
+   generic movement schema не задаёт max_length и единую нормализацию.
+   В исходной runtime DDL `update_inventory_from_movement` расход сравнивает через
+   `COALESCE(batch_number, '')`, тогда как уникальный ключ различает NULL и ''.
+   Замена этой функции в последующих миграциях репозитория не найдена.
+   При одновременном существовании NULL/'' возможен расход двух строк вместо одной;
+   fill дополнительно объединяет эти значения в `_scope_key` через `or ''`.
+   Перед внедрением нужны проверка фактической функции БД, аудит данных и единый
+   контракт пустого значения; изменение DB function потребует миграции.
+6. **Отчёт по партиям может завышать количество.** `GET_BATCHES_REPORT` в
+   `queries/reports.py` соединяет inventory со всеми receive movements SKU/партии
+   до `SUM(i.quantity)`. При двух receive movements один inventory row попадает
+   в сумму дважды. Название FIFO/FEFO не означает наличия срока годности или
+   автоматического выбора партии.
+7. **Приход и история происхождения.** `receipt_items` — текущий snapshot с
+   уникальностью `(guid, product_id)`, без batch dimension. Read API истории
+   поступления не является writer партий. Произвольные партии нескольких строк
+   одного SKU/документа не представлены этой моделью. Актуальный внешний writer
+   поступлений и коррекций нужно проверить отдельно перед изменением интеграции.
+8. **Заявки и резервы.** В представлении дочерних recount/discrepancy задач
+   `TaskService.get_task_by_id` возвращает `batch_number=None` для metadata items.
+   Мягкий резерв имеет размерность SKU/order, не batch; это не резерв партии.
+   Неатомарность task orchestration остаётся существующим ограничением при
+   конкурирующем расходе. Переназначение партии существующего остатка отдельной
+   поддерживаемой операцией не найдено; прямой UPDATE inventory нарушает ledger.
+
+### Проверки
+
+Запущены существующие schema-тесты B2.1/B2.2/B3/C1, `test_system_integrity.py`
+и integration suites fill/extract/move/unpack-all/C1: **64 passed, 79 skipped**.
+PostgreSQL suites пропущены без `KIZ_TEST_DSN`; конкурентное поведение и найденные
+смешанные сценарии этим запуском не подтверждены. Новые тесты и исправления в рамках
+аудита не добавлялись. Открытые решения — в `open_questions.md`, раздел аудита партий.
