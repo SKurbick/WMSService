@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+.test_env
+.test_env.*
 
 # Локальные настройки IDE и Python.
 .idea/

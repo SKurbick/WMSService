@@ -12,6 +12,7 @@ SELECT
     i.quantity,
     i.status,
     i.batch_number,
+    (SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=i.batch_number) AS document_number,
     i.container_code,
     i.updated_at
 FROM wms.inventory i
@@ -33,6 +34,7 @@ SELECT
     i.quantity,
     i.status,
     i.batch_number,
+    (SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=i.batch_number) AS document_number,
     i.container_code,
     i.updated_at
 FROM wms.inventory i
@@ -96,6 +98,7 @@ SELECT
     p.name as product_name,
     i.quantity,
     i.batch_number,
+    (SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=i.batch_number) AS document_number,
     l.location_code,
     l.zone_type
 FROM wms.inventory i
@@ -114,6 +117,7 @@ SELECT
     p.name as product_name,
     i.quantity,
     i.batch_number,
+    (SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=i.batch_number) AS document_number,
     i.status
 FROM wms.inventory i
 JOIN public.products p ON i.product_id = p.id
@@ -134,6 +138,7 @@ SELECT
     i.quantity,
     i.container_code,
     i.batch_number,
+    (SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=i.batch_number) AS document_number,
     i.status
 FROM wms.inventory i
 JOIN public.products p ON i.product_id = p.id

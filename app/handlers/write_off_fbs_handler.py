@@ -169,8 +169,12 @@ async def _process_shipment_group_legacy(
         from_location_code=settings.FBS_LOCATION_CODE,
         reason=f"Списание из ФБС зоны. Сборочные задания: {all_assembly_tasks}",
     )
-    created = await movement_service.create_movement_in_transaction(conn, [movement])
-    movement_id = created[0].movement_id
+    created = await movement_service.create_movement_in_transaction(
+        conn, [movement], auto_batches=True
+    )
+    movement_id = created[0].movement_id if len(created) == 1 else None
+    unit_movements = [m for m in created for _ in range(m.quantity)]
+    task_movement = dict(zip(all_assembly_tasks, unit_movements, strict=True))
     task_items = {
         task_id: row["item_id"]
         for row in locked_items
@@ -181,8 +185,8 @@ async def _process_shipment_group_legacy(
         results=[
             {
                 "task_id": task_id,
-                "movement_id": movement_id,
-                "movement_created_at": created[0].created_at,
+                "movement_id": task_movement[task_id].movement_id,
+                "movement_created_at": task_movement[task_id].created_at,
                 "item_id": task_items[str(int(task_id))],
             }
             for task_id in all_assembly_tasks
@@ -403,12 +407,12 @@ async def _save_task_level_item_states(
                     if result["outcome"] == "written_off" and result.get("movement_id")
                 ]
                 if written_results:
-                    latest_written = max(
-                        written_results,
-                        key=lambda result: result.get("movement_created_at")
-                        or datetime.min.replace(tzinfo=timezone.utc),
-                    )
-                    item_movement_id = latest_written["movement_id"]
+                    coordinates = {
+                        (result["movement_id"], result.get("movement_created_at"))
+                        for result in written_results
+                    }
+                    if len(coordinates) == 1:
+                        item_movement_id = written_results[0]["movement_id"]
         updated = await shipment_repo.update_item_task_result(
             conn,
             item_id=row["item_id"],
@@ -506,28 +510,31 @@ async def _process_shipment_group_task_level(
             from_location_code=settings.FBS_LOCATION_CODE,
             reason=f"Списание из ФБС зоны. Новые сборочные задания: {new_tasks}",
         )
-        created = await movement_service.create_movement_in_transaction(conn, [movement])
-        movement_id = created[0].movement_id
-        movement_created_at = created[0].created_at
-        movement_ref = None
-        if hasattr(shipment_repo, "get_movement_ref"):
-            movement_ref = await shipment_repo.get_movement_ref(
-                conn,
-                movement_id=movement_id,
-                movement_created_at=movement_created_at,
+        created = await movement_service.create_movement_in_transaction(
+            conn, [movement], auto_batches=True
+        )
+        movement_id = created[0].movement_id if len(created) == 1 else None
+        movement_created_at = created[0].created_at if len(created) == 1 else None
+        unit_movements = []
+        for m in created:
+            movement_ref = (
+                await shipment_repo.get_movement_ref(
+                    conn, movement_id=m.movement_id, movement_created_at=m.created_at
+                )
+                if hasattr(shipment_repo, "get_movement_ref")
+                else None
             )
-
-        for result in results:
-            if result["outcome"] != "new":
-                continue
+            unit_movements.extend((m, movement_ref) for _ in range(m.quantity))
+        pending_results = [r for r in results if r["outcome"] == "new"]
+        for result, (actual, movement_ref) in zip(pending_results, unit_movements, strict=True):
             result.update(
                 outcome="written_off",
                 effect_quantity=1,
-                movement_id=movement_id,
-                movement_created_at=movement_created_at,
+                movement_id=actual.movement_id,
+                movement_created_at=actual.created_at,
                 movement_ref=movement_ref,
                 source_kind="fbs_zone",
-                source_location_id=getattr(created[0], "from_location_id", None),
+                source_location_id=getattr(actual, "from_location_id", None),
                 source_container_id=None,
                 reason="СЗ списано текущим movement",
             )

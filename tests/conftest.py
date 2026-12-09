@@ -152,6 +152,10 @@ def kiz_database_template():
                     await conn.execute((ROOT / "scripts/migrations" / migration).read_text())
 
                 # Existing manual HTTP FBS prerequisite, not part of KIZ migration.
+                for migration in (
+                    "20261209_add_document_batches.sql",
+                ):
+                    await conn.execute((ROOT / "scripts/migrations" / migration).read_text())
                 await conn.execute(
                     """
                     ALTER TABLE wms.fbs_shipments DROP CONSTRAINT chk_fbs_shipments_source;

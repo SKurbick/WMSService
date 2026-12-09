@@ -117,6 +117,14 @@
 - `GET /api/reports/turnover` - оборачиваемость.
 - `GET /api/reports/batches` - отчет по партиям FIFO/FEFO.
 
+Проверка влияния партий: все пять /reports routes покрыты отдельными HTTP tests.
+TOP/ABC пока считают ledger rows: частота и ABC-класс могут измениться при разбиении
+одной бизнес-операции на партии. Turnover shipped_quantity суммируется корректно,
+но avg_inventory — текущий stock, не исторический средний. Эти ограничения остаются
+открытыми в known_issues/open_questions. В ABC/turnover исправлены date casts;
+TOP/ABC/turnover используют полуоткрытый период [from_date, to_date + 1 day),
+чтобы не включать начало следующего дня. Timezone сессии этих отчётов не менялась.
+
 ## System
 
 Префикс: `/api/system`.
@@ -173,7 +181,7 @@ Item retry сохраняет входные ошибки; для исправл
 - `PATCH /api/re-sorting-operations/locations/{operation_location_id}/deactivate` — деактивировать только re-sorting permission.
 - `POST /api/re-sorting-operations` — атомарно выполнить пересортицу.
 - `GET /api/re-sorting-operations` — журнал с фильтрами и pagination.
-- `GET /api/re-sorting-operations/{operation_id}` — header и две item-строки.
+- `GET /api/re-sorting-operations/{operation_id}` — header и пары item-строк по фактически использованным партиям.
 # Дневная история остатков
 
 `GET /api/inventory-history/daily-balances` — read-only восстановление дневного
@@ -189,6 +197,11 @@ Response содержит метаданные фильтра и пагинац�
 `opening_quantity`, `incoming_quantity`, `outgoing_quantity`, `closing_quantity`.
 Пагинация и сортировка применяются к товарам (`product_id ASC`), внутри товара дни идут
 по возрастанию. Пустая выборка возвращает 200 и `items=[]`.
+
+Проверка совместимости document batches: дневная история сохраняет общий итог SKU
+по всем партиям и прежний JSON-контракт. Отдельная группировка/фильтр batch в этом
+endpoint пока отсутствует. `daily-turnover` также агрегирует партии; разбиение одного
+списания на несколько movements не меняет суммарное количество.
 # Поступления и отгрузки всего WMS по дням
 
 `GET /api/inventory-history/daily-turnover` — read-only оборот всего WMS
@@ -247,7 +260,9 @@ Source discriminators: `kit_operation`, `re_sorting_operation`, `fbs_shipment`,
 `fbs_shipment:<id>`, `movement:<movement_id>:<created_at_epoch_us>`.
 
 Kit/re-sorting movements исключаются из самостоятельной ветки по структурному
-`source_type`. FBS movement исключается только при ровно одном совпадении его
+`source_type`. FBS movement исключается по точной паре `(movement_id, created_at)`
+из реестра списанных СЗ/task results, включая многопартийный расход. Для legacy
+item links без timestamp сохраняется правило: только при ровно одном совпадении
 `movement_id` во всей partitioned `wms.movements`. Reason, время, author, document number,
 container code и regex для группировки не используются. Failed/validation_failed FBS
 headers и headers без items остаются в выдаче.
@@ -260,6 +275,12 @@ Receipt, task и container business headers в MVP не включены; их �
 `movement:<movement_id>:<created_at_epoch_us>`. Некорректный ID возвращает 400,
 отсутствующий объект — 404. Business detail сохраняет header/items даже при потерянной
 или неоднозначной movement-ссылке и сообщает проблему в `warnings`.
+
+FBS detail собирает все движения из точных связей СЗ. `items[].movement_event_ids`
+содержит все их event IDs; прежнее `movement_event_id` остаётся одиночным/null.
+`movement_link_status=resolved` означает разрешённые точные связи, в том числе
+несколько движений разных партий. Общий массив `movements` содержит batch_number
+и актуальный document_number; одна отгрузка остаётся одним событием списка/summary.
 
 # Сводка операций по периодам и авторам
 
@@ -304,6 +325,14 @@ GET /api/receipts/history — периодический список для fro
 row_id служит только глобальным ключом строки.
 
 `GET /api/receipts/{guid}/history?limit=50&offset=0` — read-only история документа.
+
+- `GET /api/receipts?location_code=...&status=available&limit=50&offset=0` — документы
+  с положительным текущим остатком в поддереве зоны, включая контейнеры. Одна строка —
+  GUID/статус; status необязателен. total — число групп до пагинации.
+- `GET /api/receipts/{guid}/stock?location_code=...&status=available&limit=50&offset=0` —
+  текущие остатки партии по адресам/контейнерам; location_code и status необязательны.
+  Известный документ без остатка — 200 с пустым items, неизвестный — 404.
+  Оба endpoint возвращают актуальный document_number из wms.receipt_documents.
 Legacy revisions читаются из `public.supply_to_sellers_warehouse`, current snapshot —
 из `wms.receipt_items`. Пагинация применяется к revisions. GUID сравнивается как строка,
 без UUID parsing. Документ, отсутствующий в обоих источниках, возвращает 404.

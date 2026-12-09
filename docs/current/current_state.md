@@ -2,6 +2,17 @@
 
 Статус: `CURRENT`. Документ описывает текущие возможности сервиса; история решений и изменений ведётся в `decisions.md`.
 
+## Партии документов — 2026-12-09
+
+В ветке `feature/document-batches` реализованы GUID партий с актуальными номерами
+документов, текущие остатки по документу и документы на поддереве зоны.
+Kit/re-sorting расширены режимами `unbatched` (default) / `auto` и точным выбором
+источника. Пересортица сохраняет партии, результаты kit operations без партии.
+FBS автоматически расходует допустимую россыпь по партиям с точными movement links
+на каждую СЗ. Идентифицированные единицы защищены; контейнерное FBS не добавлено.
+Нужны миграция `20261209_add_document_batches.sql` и связанная версия 1CRoutingAPI.
+Старые сведения ниже о batch-less MVP не описывают это расширение.
+
 После объединения `feature/kiz` и `feature/kiz-fbs-integration` в одном приложении
 доступны реестр/история/explicit transfer/ship и container operations, а также receipt
 import, registered lifecycle, activation и FBS task-level shipment с optional KIZ binding.

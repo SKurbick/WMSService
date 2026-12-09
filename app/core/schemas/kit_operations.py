@@ -6,11 +6,22 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
+from app.core.schemas.batch_selection import BatchNumber, StockSelection
+
 from app.core.enums import KitOperationItemRole, KitOperationStatus, KitOperationType
 
 
 class KitOperationCreate(BaseModel):
     """Запрос на комплектацию или разукомплектацию комплекта."""
+
+    stock_selection: StockSelection = Field(
+        default="unbatched",
+        description="unbatched — только без партии; auto — любая доступная россыпь.",
+    )
+    source_batches: dict[str, BatchNumber] = Field(
+        default_factory=dict,
+        description="Точные GUID по исходным SKU: компоненты при assembly, комплект при disassembly. Указанная партия имеет приоритет над stock_selection.",
+    )
 
     operation_type: KitOperationType = Field(
         ...,
@@ -71,7 +82,7 @@ class KitOperationCreate(BaseModel):
                     "author": "manual-test",
                     "location_code": "PUSHKINO-КОМПЛЕКТАЦИЯ",
                 },
-            ]
+            ],
         }
 
 
@@ -102,9 +113,7 @@ class KitOperationLocationCreate(BaseModel):
             "example": {
                 "location_code": "PUSHKINO-КОМПЛЕКТАЦИЯ",
                 "author": "admin",
-                "metadata": {
-                    "comment": "Основная зона комплектации для metawild_test"
-                },
+                "metadata": {"comment": "Основная зона комплектации для metawild_test"},
             }
         }
 
@@ -128,7 +137,9 @@ class KitOperationLocationResponse(BaseModel):
     """Разрешённая локация для операций комплектов."""
 
     operation_location_id: int = Field(..., description="ID разрешения в wms.operation_locations.")
-    operation_code: str = Field(..., description="Код операции. Для модуля комплектов: kit_operations.")
+    operation_code: str = Field(
+        ..., description="Код операции. Для модуля комплектов: kit_operations."
+    )
     location_id: int = Field(..., description="ID WMS-локации из wms.locations.")
     location_code: str = Field(..., description="Код WMS-локации.")
     location_name: Optional[str] = Field(None, description="Название WMS-локации.")
@@ -193,6 +204,9 @@ class KitOperationLocationListResponse(BaseModel):
 
 class KitOperationItemResponse(BaseModel):
     """Строка операции комплекта."""
+
+    batch_number: Optional[str] = None
+    document_number: Optional[str] = None
 
     item_id: int = Field(..., description="ID строки операции.")
     role: KitOperationItemRole = Field(

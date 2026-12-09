@@ -22,11 +22,12 @@ class TaskLevelMovementService:
     def __init__(self):
         self.quantities = []
 
-    async def create_movement_in_transaction(self, conn, movements):
+    async def create_movement_in_transaction(self, conn, movements, *, auto_batches=False):
         self.quantities.append(movements[0].quantity)
         return [
             SimpleNamespace(
                 movement_id=901,
+                quantity=movements[0].quantity,
                 created_at=datetime(2026, 9, 29, tzinfo=timezone.utc),
             )
         ]

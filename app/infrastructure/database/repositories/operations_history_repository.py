@@ -107,14 +107,7 @@ class OperationsHistoryRepository:
                 if not header:
                     return None, [], []
                 items = await connection.fetch(queries.GET_FBS_SHIPMENT_ITEMS, shipment_id)
-                movement_ids = sorted(
-                    {row["movement_id"] for row in items if row["movement_id"] is not None}
-                )
-                movements = (
-                    await connection.fetch(queries.GET_MOVEMENTS_BY_IDS, movement_ids)
-                    if movement_ids
-                    else []
-                )
+                movements = await connection.fetch(queries.GET_FBS_LINKED_MOVEMENTS, shipment_id)
                 return header, items, movements
 
     async def get_movement_detail(self, movement_id: int, created_at):

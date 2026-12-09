@@ -37,6 +37,7 @@ SELECT
                   AND k.lifecycle_status='active'
             ) ELSE 0 END,
             'batch_number', cc.batch_number,
+            'document_number', (SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=cc.batch_number),
             'is_scanned', cc.is_scanned
         ) ORDER BY cc.product_id
     ) FILTER (WHERE cc.status = 'active') as contents
@@ -93,6 +94,7 @@ SELECT
     l_to.location_code as to_location,
     m.quantity,
     m.batch_number,
+    (SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=m.batch_number) AS document_number,
     m.user_name,
     m.reason,
     m.created_at

@@ -51,6 +51,7 @@ class MovementDetail(DecimalJsonModel):
     to_location_id: int | None = None
     to_location_code: str | None = None
     batch_number: str | None = None
+    document_number: str | None = None
     container_code: str | None = None
     user_name: str | None = None
     reason: str | None = None
@@ -157,9 +158,13 @@ class FbsShipmentDetailItem(DecimalJsonModel):
     next_retry_at: datetime | None = None
     movement_id: int | None = None
     movement_link_status: Literal["not_linked", "resolved", "missing", "ambiguous"] = Field(
-        description="not_linked — ID отсутствует; resolved — один candidate; missing — 0; ambiguous — несколько."
+        description="not_linked — связи отсутствуют; resolved — одна legacy-связь либо все точные связи СЗ; missing — связь не найдена; ambiguous — несколько кандидатов legacy ID."
     )
     movement_event_id: str | None = None
+    movement_event_ids: list[str] = Field(
+        default_factory=list,
+        description="Все связанные движения, включая расход нескольких партий. Старое одиночное поле заполняется только при одном движении.",
+    )
     created_at: datetime
     updated_at: datetime
 

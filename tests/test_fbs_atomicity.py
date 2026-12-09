@@ -63,14 +63,14 @@ class StatefulMovementService:
         self.state = state
         self.fail_after_insert = fail_after_insert
 
-    async def create_movement_in_transaction(self, conn, movements):
+    async def create_movement_in_transaction(self, conn, movements, *, auto_batches=False):
         movement = movements[0]
         movement_id = 501
         self.state["movements"].append({"movement_id": movement_id, "quantity": movement.quantity})
         self.state["inventory"] -= movement.quantity
         if self.fail_after_insert:
             raise RuntimeError("fault after movement insert")
-        return [SimpleNamespace(movement_id=movement_id, created_at=datetime.now(timezone.utc))]
+        return [SimpleNamespace(movement_id=movement_id, created_at=datetime.now(timezone.utc), quantity=movement.quantity)]
 
 
 class StatefulShipmentRepository:

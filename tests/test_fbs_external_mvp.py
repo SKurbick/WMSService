@@ -41,9 +41,9 @@ class FakeMovementService:
     def __init__(self):
         self.calls = 0
 
-    async def create_movement_in_transaction(self, conn, movements):
+    async def create_movement_in_transaction(self, conn, movements, *, auto_batches=False):
         self.calls += 1
-        return [SimpleNamespace(movement_id=501, created_at=datetime.now(timezone.utc))]
+        return [SimpleNamespace(movement_id=501, created_at=datetime.now(timezone.utc), quantity=movements[0].quantity)]
 
 
 class FakeShipmentRepository:

@@ -2,6 +2,18 @@
 
 LOCATION_EXISTS = "SELECT EXISTS(SELECT 1 FROM wms.locations WHERE location_id = $1)"
 
+FBS_SHIPMENT_EXACT_LINKS = """
+    SELECT t.shipped_item_id AS item_id,t.movement_id,t.movement_created_at
+    FROM wms.fbs_tasks t
+    JOIN wms.fbs_shipment_items i ON i.item_id=t.shipped_item_id
+    WHERE t.is_shipped AND i.shipment_id=$1
+    UNION
+    SELECT item_id,movement_id,movement_created_at
+    FROM wms.fbs_shipment_task_results
+    WHERE shipment_id=$1 AND outcome='written_off' AND effect_quantity>0
+      AND movement_id IS NOT NULL AND movement_created_at IS NOT NULL
+"""
+
 _EVENTS_CTES = """
 WITH params AS (
     SELECT
@@ -21,6 +33,17 @@ period_movements AS MATERIALIZED (
       AND $8::text IS NULL
       AND m.source_type IS DISTINCT FROM 'kit_operation'
       AND m.source_type IS DISTINCT FROM 're_sorting_operation'
+),
+fbs_exact_links AS (
+    SELECT t.movement_id,t.movement_created_at
+    FROM wms.fbs_tasks t
+    JOIN period_movements m ON m.movement_id=t.movement_id AND m.created_at=t.movement_created_at
+    WHERE t.is_shipped
+    UNION
+    SELECT r.movement_id,r.movement_created_at
+    FROM wms.fbs_shipment_task_results r
+    JOIN period_movements m ON m.movement_id=r.movement_id AND m.created_at=r.movement_created_at
+    WHERE r.outcome='written_off' AND r.effect_quantity>0
 ),
 fbs_movement_ids AS (
     SELECT DISTINCT i.movement_id
@@ -188,6 +211,9 @@ standalone_movement_events AS (
     WHERE NOT EXISTS (
             SELECT 1 FROM unambiguous_fbs_movement_ids f
             WHERE f.movement_id = m.movement_id)
+      AND NOT EXISTS (
+            SELECT 1 FROM fbs_exact_links f
+            WHERE f.movement_id=m.movement_id AND f.movement_created_at=m.created_at)
 ),
 all_events AS (
     SELECT * FROM kit_events
@@ -234,10 +260,43 @@ LIMIT $9 OFFSET $10
 
 # === DETAIL: static source-specific queries ===
 GET_KIT_OPERATION_HEADER = """SELECT ko.operation_id,ko.operation_type,ko.kit_product_id,p.name AS kit_product_name,ko.quantity,ko.operation_location_id,ko.location_id,COALESCE(ko.location_code,l.location_code) AS location_code,ko.author,ko.status,ko.created_at,ko.completed_at FROM wms.kit_operations ko LEFT JOIN public.products p ON p.id=ko.kit_product_id LEFT JOIN wms.locations l ON l.location_id=ko.location_id WHERE ko.operation_id=$1"""
-GET_KIT_ITEMS_WITH_MOVEMENTS = """SELECT i.item_id,i.role,i.product_id,p.name AS product_name,i.quantity_per_kit,i.total_quantity,i.movement_id,i.movement_created_at,m.movement_id AS candidate_movement_id,m.movement_type AS candidate_movement_type,m.product_id AS candidate_product_id,mp.name AS candidate_product_name,m.quantity AS candidate_quantity,m.from_location_id AS candidate_from_location_id,lf.location_code AS candidate_from_location_code,m.to_location_id AS candidate_to_location_id,lt.location_code AS candidate_to_location_code,m.batch_number AS candidate_batch_number,m.container_code AS candidate_container_code,m.user_name AS candidate_user_name,m.reason AS candidate_reason,m.source_type AS candidate_source_type,m.source_id AS candidate_source_id,m.source_item_id AS candidate_source_item_id,m.metadata AS candidate_metadata,m.created_at AS candidate_created_at FROM wms.kit_operation_items i LEFT JOIN public.products p ON p.id=i.product_id LEFT JOIN wms.movements m ON m.movement_id=i.movement_id AND m.created_at=i.movement_created_at LEFT JOIN public.products mp ON mp.id=m.product_id LEFT JOIN wms.locations lf ON lf.location_id=m.from_location_id LEFT JOIN wms.locations lt ON lt.location_id=m.to_location_id WHERE i.operation_id=$1 ORDER BY i.item_id,m.created_at,m.movement_id"""
+GET_KIT_ITEMS_WITH_MOVEMENTS = """SELECT i.item_id,i.role,i.product_id,p.name AS product_name,i.quantity_per_kit,i.total_quantity,i.movement_id,i.movement_created_at,m.movement_id AS candidate_movement_id,m.movement_type AS candidate_movement_type,m.product_id AS candidate_product_id,mp.name AS candidate_product_name,m.quantity AS candidate_quantity,m.from_location_id AS candidate_from_location_id,lf.location_code AS candidate_from_location_code,m.to_location_id AS candidate_to_location_id,lt.location_code AS candidate_to_location_code,m.batch_number AS candidate_batch_number,(SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=m.batch_number) AS candidate_document_number,m.container_code AS candidate_container_code,m.user_name AS candidate_user_name,m.reason AS candidate_reason,m.source_type AS candidate_source_type,m.source_id AS candidate_source_id,m.source_item_id AS candidate_source_item_id,m.metadata AS candidate_metadata,m.created_at AS candidate_created_at FROM wms.kit_operation_items i LEFT JOIN public.products p ON p.id=i.product_id LEFT JOIN wms.movements m ON m.movement_id=i.movement_id AND m.created_at=i.movement_created_at LEFT JOIN public.products mp ON mp.id=m.product_id LEFT JOIN wms.locations lf ON lf.location_id=m.from_location_id LEFT JOIN wms.locations lt ON lt.location_id=m.to_location_id WHERE i.operation_id=$1 ORDER BY i.item_id,m.created_at,m.movement_id"""
 GET_RE_SORTING_HEADER = """SELECT ro.operation_id,ro.from_product_id,fp.name AS from_product_name,ro.to_product_id,tp.name AS to_product_name,ro.quantity,ro.operation_location_id,ro.location_id,COALESCE(ro.location_code,l.location_code) AS location_code,ro.reason,ro.author,ro.status,ro.created_at,ro.completed_at FROM wms.re_sorting_operations ro LEFT JOIN public.products fp ON fp.id=ro.from_product_id LEFT JOIN public.products tp ON tp.id=ro.to_product_id LEFT JOIN wms.locations l ON l.location_id=ro.location_id WHERE ro.operation_id=$1"""
-GET_RE_SORTING_ITEMS_WITH_MOVEMENTS = """SELECT i.item_id,i.role,i.product_id,p.name AS product_name,i.quantity,i.movement_id,i.movement_created_at,m.movement_id AS candidate_movement_id,m.movement_type AS candidate_movement_type,m.product_id AS candidate_product_id,mp.name AS candidate_product_name,m.quantity AS candidate_quantity,m.from_location_id AS candidate_from_location_id,lf.location_code AS candidate_from_location_code,m.to_location_id AS candidate_to_location_id,lt.location_code AS candidate_to_location_code,m.batch_number AS candidate_batch_number,m.container_code AS candidate_container_code,m.user_name AS candidate_user_name,m.reason AS candidate_reason,m.source_type AS candidate_source_type,m.source_id AS candidate_source_id,m.source_item_id AS candidate_source_item_id,m.metadata AS candidate_metadata,m.created_at AS candidate_created_at FROM wms.re_sorting_operation_items i LEFT JOIN public.products p ON p.id=i.product_id LEFT JOIN wms.movements m ON m.movement_id=i.movement_id AND m.created_at=i.movement_created_at LEFT JOIN public.products mp ON mp.id=m.product_id LEFT JOIN wms.locations lf ON lf.location_id=m.from_location_id LEFT JOIN wms.locations lt ON lt.location_id=m.to_location_id WHERE i.operation_id=$1 ORDER BY i.item_id,m.created_at,m.movement_id"""
+GET_RE_SORTING_ITEMS_WITH_MOVEMENTS = """SELECT i.item_id,i.role,i.product_id,p.name AS product_name,i.quantity,i.movement_id,i.movement_created_at,m.movement_id AS candidate_movement_id,m.movement_type AS candidate_movement_type,m.product_id AS candidate_product_id,mp.name AS candidate_product_name,m.quantity AS candidate_quantity,m.from_location_id AS candidate_from_location_id,lf.location_code AS candidate_from_location_code,m.to_location_id AS candidate_to_location_id,lt.location_code AS candidate_to_location_code,m.batch_number AS candidate_batch_number,(SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=m.batch_number) AS candidate_document_number,m.container_code AS candidate_container_code,m.user_name AS candidate_user_name,m.reason AS candidate_reason,m.source_type AS candidate_source_type,m.source_id AS candidate_source_id,m.source_item_id AS candidate_source_item_id,m.metadata AS candidate_metadata,m.created_at AS candidate_created_at FROM wms.re_sorting_operation_items i LEFT JOIN public.products p ON p.id=i.product_id LEFT JOIN wms.movements m ON m.movement_id=i.movement_id AND m.created_at=i.movement_created_at LEFT JOIN public.products mp ON mp.id=m.product_id LEFT JOIN wms.locations lf ON lf.location_id=m.from_location_id LEFT JOIN wms.locations lt ON lt.location_id=m.to_location_id WHERE i.operation_id=$1 ORDER BY i.item_id,m.created_at,m.movement_id"""
 GET_FBS_SHIPMENT_HEADER = """SELECT shipment_id,source,status,received_at,completed_at,total_items,error_message,raw_message FROM wms.fbs_shipments WHERE shipment_id=$1"""
-GET_FBS_SHIPMENT_ITEMS = """SELECT i.item_id,i.product_id,p.name AS product_name,i.quantity,i.author,i.supply_id,i.account,i.assembly_tasks,i.warehouse_id,i.delivery_type,i.wb_warehouse,i.shipment_date,i.status,i.error_message,i.retry_count,i.max_retries,i.next_retry_at,i.movement_id,i.created_at,i.updated_at FROM wms.fbs_shipment_items i LEFT JOIN public.products p ON p.id=i.product_id WHERE i.shipment_id=$1 ORDER BY i.item_id"""
-GET_MOVEMENTS_BY_IDS = """SELECT m.movement_id,m.movement_type,m.product_id,p.name AS product_name,m.quantity,m.from_location_id,lf.location_code AS from_location_code,m.to_location_id,lt.location_code AS to_location_code,m.batch_number,m.container_code,m.user_name,m.reason,m.source_type,m.source_id,m.source_item_id,m.metadata,m.created_at FROM wms.movements m LEFT JOIN public.products p ON p.id=m.product_id LEFT JOIN wms.locations lf ON lf.location_id=m.from_location_id LEFT JOIN wms.locations lt ON lt.location_id=m.to_location_id WHERE m.movement_id=ANY($1::bigint[]) ORDER BY m.movement_id,m.created_at"""
-GET_MOVEMENT_BY_IDENTITY = """SELECT m.movement_id,m.movement_type,m.product_id,p.name AS product_name,m.quantity,m.from_location_id,lf.location_code AS from_location_code,m.to_location_id,lt.location_code AS to_location_code,m.batch_number,m.container_code,m.user_name,m.reason,m.source_type,m.source_id,m.source_item_id,m.metadata,m.created_at FROM wms.movements m LEFT JOIN public.products p ON p.id=m.product_id LEFT JOIN wms.locations lf ON lf.location_id=m.from_location_id LEFT JOIN wms.locations lt ON lt.location_id=m.to_location_id WHERE m.movement_id=$1 AND m.created_at=$2::timestamptz ORDER BY m.created_at"""
+GET_FBS_SHIPMENT_ITEMS = f"""
+WITH fbs_exact_links AS ({FBS_SHIPMENT_EXACT_LINKS})
+SELECT i.*,p.name AS product_name,
+       (SELECT count(*) FROM fbs_exact_links f WHERE f.item_id=i.item_id) AS exact_movement_count
+FROM wms.fbs_shipment_items i
+LEFT JOIN public.products p ON p.id=i.product_id
+WHERE i.shipment_id=$1 ORDER BY i.item_id
+"""
+
+GET_FBS_LINKED_MOVEMENTS = f"""
+WITH fbs_exact_links AS ({FBS_SHIPMENT_EXACT_LINKS}), links AS (
+    SELECT f.* FROM fbs_exact_links f
+    JOIN wms.fbs_shipment_items i USING(item_id) WHERE i.shipment_id=$1
+    UNION ALL
+    SELECT i.item_id,i.movement_id,NULL::timestamptz
+    FROM wms.fbs_shipment_items i
+    WHERE i.shipment_id=$1 AND i.movement_id IS NOT NULL
+      AND NOT EXISTS(SELECT 1 FROM fbs_exact_links f WHERE f.item_id=i.item_id)
+)
+SELECT links.item_id AS linked_item_id,
+       m.movement_id,m.movement_type,m.product_id,p.name AS product_name,m.quantity,
+       m.from_location_id,lf.location_code AS from_location_code,
+       m.to_location_id,lt.location_code AS to_location_code,
+       m.batch_number,d.document_number,m.container_code,m.user_name,m.reason,
+       m.source_type,m.source_id,m.source_item_id,m.metadata,m.created_at
+FROM links
+JOIN wms.movements m ON m.movement_id=links.movement_id
+    AND (links.movement_created_at IS NULL OR links.movement_created_at=m.created_at)
+LEFT JOIN public.products p ON p.id=m.product_id
+LEFT JOIN wms.locations lf ON lf.location_id=m.from_location_id
+LEFT JOIN wms.locations lt ON lt.location_id=m.to_location_id
+LEFT JOIN wms.receipt_documents d ON d.guid=m.batch_number
+ORDER BY links.item_id,m.created_at,m.movement_id
+"""
+GET_MOVEMENTS_BY_IDS = """SELECT m.movement_id,m.movement_type,m.product_id,p.name AS product_name,m.quantity,m.from_location_id,lf.location_code AS from_location_code,m.to_location_id,lt.location_code AS to_location_code,m.batch_number,(SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=m.batch_number) AS document_number,m.container_code,m.user_name,m.reason,m.source_type,m.source_id,m.source_item_id,m.metadata,m.created_at FROM wms.movements m LEFT JOIN public.products p ON p.id=m.product_id LEFT JOIN wms.locations lf ON lf.location_id=m.from_location_id LEFT JOIN wms.locations lt ON lt.location_id=m.to_location_id WHERE m.movement_id=ANY($1::bigint[]) ORDER BY m.movement_id,m.created_at"""
+GET_MOVEMENT_BY_IDENTITY = """SELECT m.movement_id,m.movement_type,m.product_id,p.name AS product_name,m.quantity,m.from_location_id,lf.location_code AS from_location_code,m.to_location_id,lt.location_code AS to_location_code,m.batch_number,(SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=m.batch_number) AS document_number,m.container_code,m.user_name,m.reason,m.source_type,m.source_id,m.source_item_id,m.metadata,m.created_at FROM wms.movements m LEFT JOIN public.products p ON p.id=m.product_id LEFT JOIN wms.locations lf ON lf.location_id=m.from_location_id LEFT JOIN wms.locations lt ON lt.location_id=m.to_location_id WHERE m.movement_id=$1 AND m.created_at=$2::timestamptz ORDER BY m.created_at"""

@@ -12,6 +12,7 @@ class ContainerContent(BaseModel):
 
     product_id: str = Field(..., description="ID товара")
     quantity: int = Field(..., ge=1, description="Количество")
+    document_number: Optional[str] = None
     batch_number: Optional[str] = Field(None, description="Номер партии")
     is_scanned: bool = Field(default=False, description="Отсканирован ли товар")
 
@@ -48,6 +49,7 @@ class ContainerContentResponse(BaseModel):
     product_id: str
     product_name: Optional[str] = None
     quantity: int
+    document_number: Optional[str] = None
     batch_number: Optional[str] = None
     is_scanned: bool = False
 
@@ -109,6 +111,7 @@ class ContainerHistoryItem(BaseModel):
     from_location: Optional[str] = None
     to_location: Optional[str] = None
     quantity: int
+    document_number: Optional[str] = None
     batch_number: Optional[str] = None
     user_name: Optional[str] = None
     reason: Optional[str] = None

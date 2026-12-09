@@ -19,6 +19,8 @@ from app.core.exceptions import (
     KizConflictError,
     LocationNotFoundError,
 )
+from app.core.services.batch_stock import lock_stock, allocate_stock, InsufficientBatchStock
+from app.core.kiz_errors import KizGuardError
 
 
 class MovementService:
@@ -57,6 +59,8 @@ class MovementService:
         self,
         conn,
         data: List[MovementCreate],
+        *,
+        auto_batches: bool = False,
     ) -> List[MovementCreateResponse]:
         """
         Создать movements внутри существующей транзакции.
@@ -96,11 +100,34 @@ class MovementService:
                 all_location_codes.add(movement.to_location_code)
 
         for location_code in all_location_codes:
-            location = await self.location_repo.get_by_code_in_transaction(
-                conn, location_code
-            )
+            location = await self.location_repo.get_by_code_in_transaction(conn, location_code)
             if not location:
                 raise LocationNotFoundError(f"Локация '{location_code}' не найдена")
+
+        if auto_batches:
+            if len(data) != 1 or data[0].movement_type.value != "ship" or data[0].to_location_code:
+                raise InvalidMovementError("Автовыбор предназначен для одного FBS-списания россыпи")
+            movement = data[0]
+            location_id = await conn.fetchval(
+                "SELECT location_id FROM wms.locations WHERE location_code=$1",
+                movement.from_location_code,
+            )
+            rows = await lock_stock(conn, movement.product_id, location_id, selection="auto")
+            try:
+                allocations = allocate_stock(rows, movement.quantity, whole_units=True)
+            except InsufficientBatchStock as error:
+                if sum(row["quantity"] // 1 for row in rows) >= movement.quantity:
+                    # Preserve the existing KIZ conflict (HTTP 409), rather than
+                    # classifying protected physical units as a stock retry.
+                    raise KizGuardError("Недостаточно товара без КИЗов для FBS-списания") from error
+                # Existing FBS retry handling recognizes a stock check violation.
+                raise asyncpg.CheckViolationError(str(error)) from error
+            data = [
+                movement.model_copy(
+                    update={"quantity": int(a.quantity), "batch_number": a.batch_number}
+                )
+                for a in allocations
+            ]
 
         # 3. Создание movements (используем переданный conn)
         created_movements = []
@@ -118,9 +145,7 @@ class MovementService:
                 movement_data.get("user_name"),
                 movement_data.get("reason"),
             )
-            created_movements.append(
-                MovementCreateResponse.model_validate(dict(result))
-            )
+            created_movements.append(MovementCreateResponse.model_validate(dict(result)))
 
         return created_movements
 

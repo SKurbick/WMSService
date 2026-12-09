@@ -8,6 +8,8 @@ from asyncpg import Connection
 
 from app.core.exceptions import FbsKizProcessingError
 from app.infrastructure.database.repositories.fbs_kiz_repository import FbsKizRepository
+from app.core.services.batch_stock import lock_stock, allocate_stock, InsufficientBatchStock
+from app.infrastructure.database.queries.movements import CREATE_MOVEMENT
 
 
 class FbsKizShipmentService:
@@ -120,7 +122,8 @@ class FbsKizShipmentService:
             connection,
             [(location_id, product_id) for location_id in by_source],
         )
-        for location_id, units in by_source.items():
+        unbound_fallback = []
+        for location_id, units in list(by_source.items()):
             state = scope_state[(location_id, product_id)]
             physical = Decimal(state["physical"])
             identified = int(state["identified"])
@@ -128,6 +131,15 @@ class FbsKizShipmentService:
                 unit["binding"] is not None and unit["binding"]["lifecycle_status"] == "active"
                 for unit in units
             )
+            if physical < len(units) or physical - len(units) < identified - selected_active:
+                # Bound KIZ remain strictly batch-less. Only anonymous units may
+                # consume receipt batches, after the bound units have been shipped.
+                unbound_fallback.extend(unit for unit in units if unit["binding"] is None)
+                units = [unit for unit in units if unit["binding"] is not None]
+                if units:
+                    by_source[location_id] = units
+                else:
+                    del by_source[location_id]
             if physical < len(units) or physical - len(units) < identified - selected_active:
                 raise FbsKizProcessingError(
                     f"Недостаточно остатка в '{locations[location_id]['location_code']}'",
@@ -221,4 +233,49 @@ class FbsKizShipmentService:
             movements.append(movement)
 
         await self.repository.complete_operation(connection, operation_id, operation_result_items)
+        if unbound_fallback:
+            location_id = fbs_location["location_id"]
+            rows = await lock_stock(connection, product_id, location_id, selection="auto")
+            try:
+                allocations = allocate_stock(rows, len(unbound_fallback), whole_units=True)
+            except InsufficientBatchStock as error:
+                raise FbsKizProcessingError(
+                    str(error), error_code="KIZ_CONFLICT", retryable=True
+                ) from error
+            offset = 0
+            for allocation in allocations:
+                count = int(allocation.quantity)
+                movement = dict(
+                    await connection.fetchrow(
+                        CREATE_MOVEMENT,
+                        "ship",
+                        product_id,
+                        fbs_location_code,
+                        None,
+                        count,
+                        allocation.batch_number,
+                        None,
+                        author,
+                        "FBS shipment: anonymous receipt stock",
+                    )
+                )
+                movement["movement_ref"] = await connection.fetchval(
+                    "SELECT movement_ref FROM wms.movement_registry WHERE movement_id=$1 AND movement_created_at=$2",
+                    movement["movement_id"],
+                    movement["created_at"],
+                )
+                for unit in unbound_fallback[offset : offset + count]:
+                    unit["result"].update(
+                        outcome="written_off",
+                        effect_quantity=1,
+                        movement_id=movement["movement_id"],
+                        movement_created_at=movement["created_at"],
+                        movement_ref=movement["movement_ref"],
+                        source_kind="fbs_zone",
+                        source_location_id=location_id,
+                        source_container_id=None,
+                        reason="СЗ списано из доступной партии россыпи",
+                    )
+                offset += count
+                movements.append(movement)
         return movements

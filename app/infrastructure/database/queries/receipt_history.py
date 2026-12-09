@@ -1,5 +1,31 @@
 """Static SQL истории документа поступления."""
 
+DOCUMENT_STOCK = """
+SELECT i.inventory_id,i.product_id,p.name AS product_name,i.quantity,i.status,
+       l.location_code,i.container_code,i.batch_number
+FROM wms.inventory i
+JOIN wms.locations l USING(location_id)
+LEFT JOIN public.products p ON p.id=i.product_id
+WHERE i.batch_number=$1 AND i.quantity>0
+  AND ($2::text IS NULL OR l.path <@ (SELECT path FROM wms.locations WHERE location_code=$2))
+  AND ($3::text IS NULL OR i.status=$3)
+"""
+
+ZONE_DOCUMENTS = """
+SELECT i.batch_number AS guid,d.document_number,i.status,
+       sum(i.quantity) AS total_quantity,
+       COALESCE(sum(i.quantity) FILTER (WHERE i.container_code IS NULL),0) AS loose_quantity,
+       COALESCE(sum(i.quantity) FILTER (WHERE i.container_code IS NOT NULL),0) AS contained_quantity,
+       count(DISTINCT i.product_id) AS product_count
+FROM wms.inventory i
+JOIN wms.locations l USING(location_id)
+LEFT JOIN wms.receipt_documents d ON d.guid=i.batch_number
+WHERE i.batch_number IS NOT NULL AND i.quantity>0
+  AND l.path <@ (SELECT path FROM wms.locations WHERE location_code=$1)
+  AND ($2::text IS NULL OR i.status=$2)
+GROUP BY i.batch_number,d.document_number,i.status
+"""
+
 LEGACY_REVISION_KEY_SQL = "COALESCE(update_document_datetime, document_created_at, supply_date)"
 LEGACY_FALLBACK_ID_SQL = """CASE WHEN update_document_datetime IS NULL
     AND document_created_at IS NULL AND supply_date IS NULL THEN id END"""

@@ -146,8 +146,10 @@ class ContainerFillService:
                     container_id=data.container_id,
                 )
             )
-            identified = await self.repository.count_active_loose_kiz(
-                conn, item.product_id, location_id
+            identified = (
+                await self.repository.count_active_loose_kiz(conn, item.product_id, location_id)
+                if item.batch_number is None
+                else 0
             )
             selected_count = sum(
                 len(selected_by_line[candidate.external_line_id])
@@ -251,11 +253,17 @@ class ContainerFillService:
                 raise ContainerOperationConflictError(
                     "Нарушена сохранность общего количества товара"
                 )
-            loose_identified = await self.repository.count_active_loose_kiz(
-                conn, item.product_id, location_id
+            loose_identified = (
+                await self.repository.count_active_loose_kiz(conn, item.product_id, location_id)
+                if item.batch_number is None
+                else 0
             )
-            contained_identified = await self.repository.count_active_container_kiz(
-                conn, item.product_id, data.container_id
+            contained_identified = (
+                await self.repository.count_active_container_kiz(
+                    conn, item.product_id, data.container_id
+                )
+                if item.batch_number is None
+                else 0
             )
             if (
                 Decimal(loose_identified) > state["loose_quantity"]

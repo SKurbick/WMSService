@@ -24,6 +24,7 @@ from app.core.schemas.kit_operations import (
     KitOperationSummaryResponse,
 )
 from app.infrastructure.database.repositories.kit_operation_repository import KitOperationRepository
+from app.core.services.batch_stock import lock_stock, allocate_stock, InsufficientBatchStock
 
 
 class KitOperationService:
@@ -45,15 +46,28 @@ class KitOperationService:
                 location_id = location["location_id"]
 
                 await self.repository.lock_operation_scope(conn, data.kit_product_id, location_id)
-                await self._check_consumption_stock(
-                    conn=conn,
-                    operation_type=data.operation_type,
-                    kit_product_id=data.kit_product_id,
-                    kit_components=kit_components,
-                    quantity=data.quantity,
-                    location_id=location_id,
+                consumption = (
+                    {pid: per_kit * data.quantity for pid, per_kit in kit_components.items()}
+                    if data.operation_type == KitOperationType.ASSEMBLY
+                    else {data.kit_product_id: data.quantity}
                 )
-
+                if set(data.source_batches) - set(consumption):
+                    raise KitOperationValidationError(
+                        "source_batches содержит SKU, который не расходуется"
+                    )
+                allocations = {}
+                for pid in sorted(consumption):
+                    rows = await lock_stock(
+                        conn,
+                        pid,
+                        location_id,
+                        selection=data.stock_selection,
+                        batch_number=data.source_batches.get(pid),
+                    )
+                    try:
+                        allocations[pid] = allocate_stock(rows, consumption[pid])
+                    except InsufficientBatchStock as error:
+                        raise KitOperationConflictError(f"{pid}: {error}") from error
                 operation = await self.repository.create_operation(
                     conn,
                     operation_type=data.operation_type.value,
@@ -65,6 +79,7 @@ class KitOperationService:
                     author=data.author,
                 )
                 items = await self._create_items_and_movements(
+                    allocations=allocations,
                     conn=conn,
                     operation_id=operation["operation_id"],
                     operation_type=data.operation_type,
@@ -74,7 +89,12 @@ class KitOperationService:
                     location_id=location_id,
                     author=data.author,
                 )
-                completed = await self.repository.complete_operation(conn, operation["operation_id"])
+                completed = await self.repository.complete_operation(
+                    conn, operation["operation_id"]
+                )
+                items = await self.repository.get_items_in_transaction(
+                    conn, operation["operation_id"]
+                )
 
         return self._build_response(completed, completed["location_code"], items)
 
@@ -119,7 +139,9 @@ class KitOperationService:
         pool = self.repository.pool
         async with pool.acquire() as conn:
             async with conn.transaction():
-                existing = await self.repository.get_kit_operation_location(conn, operation_location_id)
+                existing = await self.repository.get_kit_operation_location(
+                    conn, operation_location_id
+                )
                 if not existing:
                     raise KitOperationNotFoundError(
                         f"Kit operation location {operation_location_id} not found"
@@ -173,9 +195,7 @@ class KitOperationService:
             conn, location["location_code"], location["location_id"]
         )
         if not operation_location:
-            raise KitOperationConflictError(
-                "Kit operation is not allowed on this location"
-            )
+            raise KitOperationConflictError("Kit operation is not allowed on this location")
         return location, operation_location
 
     async def _validate_kit_and_components(self, conn, kit_product_id: str) -> Dict[str, Decimal]:
@@ -236,7 +256,9 @@ class KitOperationService:
             consumption = {kit_product_id: quantity}
 
         for product_id, required_quantity in consumption.items():
-            row = await self.repository.get_loose_inventory_for_update(conn, product_id, location_id)
+            row = await self.repository.get_loose_inventory_for_update(
+                conn, product_id, location_id
+            )
             loose_quantity = row["quantity"] if row else Decimal("0")
             if loose_quantity >= required_quantity:
                 continue
@@ -245,12 +267,8 @@ class KitOperationService:
                 conn, product_id, location_id
             )
             if container_quantity and container_quantity > 0:
-                raise KitOperationConflictError(
-                    "Kit operation supports only loose stock in MVP"
-                )
-            raise KitOperationConflictError(
-                f"Insufficient loose stock for product '{product_id}'"
-            )
+                raise KitOperationConflictError("Kit operation supports only loose stock in MVP")
+            raise KitOperationConflictError(f"Insufficient loose stock for product '{product_id}'")
 
     async def _create_items_and_movements(
         self,
@@ -263,10 +281,26 @@ class KitOperationService:
         quantity: Decimal,
         location_id: int,
         author: str,
+        allocations=None,
     ) -> List[dict]:
-        specs = self._movement_specs(operation_type, kit_product_id, kit_components, quantity, location_id)
-        items = []
+        specs = self._movement_specs(
+            operation_type, kit_product_id, kit_components, quantity, location_id
+        )
+        expanded = []
         for spec in specs:
+            if spec["from_location_id"] is not None and allocations is not None:
+                expanded.extend(
+                    {
+                        **spec,
+                        "batch_number": allocation.batch_number,
+                        "total_quantity": allocation.quantity,
+                    }
+                    for allocation in allocations[spec["product_id"]]
+                )
+            else:
+                expanded.append({**spec, "batch_number": None})
+        items = []
+        for spec in expanded:
             item = await self.repository.create_item(
                 conn,
                 operation_id=operation_id,
@@ -274,6 +308,7 @@ class KitOperationService:
                 product_id=spec["product_id"],
                 quantity_per_kit=spec["quantity_per_kit"],
                 total_quantity=spec["total_quantity"],
+                batch_number=spec["batch_number"],
             )
             metadata = {
                 "role": spec["role"],
@@ -292,6 +327,7 @@ class KitOperationService:
                 metadata=json.dumps(metadata, ensure_ascii=False),
                 source_id=operation_id,
                 source_item_id=item["item_id"],
+                batch_number=spec["batch_number"],
             )
             updated_item = await self.repository.set_item_movement(
                 conn, item["item_id"], movement["movement_id"], movement["created_at"]
@@ -365,9 +401,7 @@ class KitOperationService:
     def _build_response(self, operation, location_code: str, items) -> KitOperationResponse:
         payload = dict(operation)
         payload["location_code"] = location_code
-        payload["items"] = [
-            KitOperationItemResponse.model_validate(dict(item)) for item in items
-        ]
+        payload["items"] = [KitOperationItemResponse.model_validate(dict(item)) for item in items]
         return KitOperationResponse.model_validate(payload)
 
     def _operation_location_response(

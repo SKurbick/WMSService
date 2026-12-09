@@ -198,6 +198,7 @@ class ContainerTreeReadService:
                         """
                         SELECT cc.content_id,cc.container_id,c.qr_code,cc.product_id,p.name AS product_name,
                                cc.batch_number,cc.quantity,
+                               (SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=cc.batch_number) AS document_number,
                                COALESCE(k.codes,ARRAY[]::varchar[]) AS kiz_codes
                         FROM wms.container_contents cc JOIN wms.containers c USING(container_id)
                         LEFT JOIN public.products p ON p.id=cc.product_id
@@ -218,6 +219,7 @@ class ContainerTreeReadService:
                             {
                                 "product_id": row["product_id"],
                                 "batch_number": row["batch_number"],
+                                "document_number": row["document_number"],
                                 "quantity": 0,
                                 "identified_quantity": 0,
                             },

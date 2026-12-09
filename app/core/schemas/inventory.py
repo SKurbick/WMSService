@@ -16,6 +16,7 @@ class InventoryItemResponse(BaseModel):
     zone_type: Optional[str] = Field(None, description="Тип зоны")
     quantity: int = Field(..., description="Количество")
     status: InventoryStatus = Field(..., description="Статус остатка")
+    document_number: Optional[str] = None
     batch_number: Optional[str] = Field(None, description="Номер партии")
     container_code: Optional[str] = Field(None, description="Код контейнера")
     updated_at: datetime = Field(..., description="Дата обновления")
@@ -33,6 +34,7 @@ class InventoryInLocationResponse(BaseModel):
     category: Optional[str] = Field(None, description='Категория товара; null, если не задана.')
     quantity: int = Field(description='Количество товара в указанной строке остатка.')
     status: InventoryStatus = Field(description='Статус остатка: available — доступен, reserved — зарезервирован, damaged — повреждён, quarantine — карантин.')
+    document_number: Optional[str] = None
     batch_number: Optional[str] = Field(None, description='Номер партии; null означает отсутствие партии.')
     container_code: Optional[str] = Field(None, description='Код контейнера; null означает россыпь.')
     updated_at: datetime = Field(description='Дата и время последнего изменения строки остатка.')
@@ -79,6 +81,7 @@ class InventoryInContainerResponse(BaseModel):
     product_id: str = Field(description='Идентификатор товара (SKU).')
     product_name: Optional[str] = Field(None, description='Название товара; null, если отсутствует.')
     quantity: int = Field(description='Количество товара в указанной строке остатка.')
+    document_number: Optional[str] = None
     batch_number: Optional[str] = Field(None, description='Номер партии; null означает отсутствие партии.')
     location_code: str = Field(description='Код адреса хранения.')
     zone_type: Optional[str] = Field(None, description='Тип складской зоны; может отсутствовать.')
@@ -93,6 +96,7 @@ class LooseInventoryResponse(BaseModel):
     product_id: str = Field(description='Идентификатор товара (SKU).')
     product_name: Optional[str] = Field(None, description='Название товара; null, если отсутствует.')
     quantity: int = Field(description='Количество товара в указанной строке остатка.')
+    document_number: Optional[str] = None
     batch_number: Optional[str] = Field(None, description='Номер партии; null означает отсутствие партии.')
     status: InventoryStatus = Field(description='Статус остатка: available — доступен, reserved — зарезервирован, damaged — повреждён, quarantine — карантин.')
 
@@ -109,6 +113,7 @@ class InventorySearchResult(BaseModel):
     zone_type: Optional[str] = Field(None, description='Тип складской зоны; может отсутствовать.')
     quantity: int = Field(description='Количество товара в указанной строке остатка.')
     container_code: Optional[str] = Field(None, description='Код контейнера; null означает россыпь.')
+    document_number: Optional[str] = None
     batch_number: Optional[str] = Field(None, description='Номер партии; null означает отсутствие партии.')
     status: InventoryStatus = Field(description='Статус остатка: available — доступен, reserved — зарезервирован, damaged — повреждён, quarantine — карантин.')
 

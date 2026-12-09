@@ -45,7 +45,9 @@ class KitOperationRepository:
             metadata,
         )
 
-    async def get_kit_operation_location(self, conn, operation_location_id: int) -> Optional[Record]:
+    async def get_kit_operation_location(
+        self, conn, operation_location_id: int
+    ) -> Optional[Record]:
         return await conn.fetchrow(queries.GET_KIT_OPERATION_LOCATION, operation_location_id)
 
     async def deactivate_kit_operation_location(
@@ -70,7 +72,9 @@ class KitOperationRepository:
         return await conn.fetchrow(queries.GET_LOOSE_INVENTORY_FOR_UPDATE, product_id, location_id)
 
     async def get_container_inventory_quantity(self, conn, product_id: str, location_id: int):
-        return await conn.fetchval(queries.GET_CONTAINER_INVENTORY_QUANTITY, product_id, location_id)
+        return await conn.fetchval(
+            queries.GET_CONTAINER_INVENTORY_QUANTITY, product_id, location_id
+        )
 
     async def create_operation(
         self,
@@ -104,6 +108,7 @@ class KitOperationRepository:
         product_id: str,
         quantity_per_kit,
         total_quantity,
+        batch_number=None,
     ) -> Record:
         return await conn.fetchrow(
             queries.CREATE_KIT_OPERATION_ITEM,
@@ -112,6 +117,7 @@ class KitOperationRepository:
             product_id,
             quantity_per_kit,
             total_quantity,
+            batch_number,
         )
 
     async def create_movement(
@@ -128,6 +134,7 @@ class KitOperationRepository:
         metadata: str,
         source_id: int,
         source_item_id: int,
+        batch_number=None,
     ) -> Record:
         return await conn.fetchrow(
             queries.CREATE_KIT_MOVEMENT,
@@ -141,12 +148,15 @@ class KitOperationRepository:
             metadata,
             source_id,
             source_item_id,
+            batch_number,
         )
 
     async def set_item_movement(
         self, conn, item_id: int, movement_id: int, movement_created_at: datetime
     ) -> Record:
-        return await conn.fetchrow(queries.SET_ITEM_MOVEMENT, item_id, movement_id, movement_created_at)
+        return await conn.fetchrow(
+            queries.SET_ITEM_MOVEMENT, item_id, movement_id, movement_created_at
+        )
 
     async def complete_operation(self, conn, operation_id: int) -> Record:
         return await conn.fetchrow(queries.COMPLETE_KIT_OPERATION, operation_id)
@@ -157,7 +167,10 @@ class KitOperationRepository:
 
     async def get_items(self, operation_id: int) -> List[Record]:
         async with self.pool.acquire() as conn:
-            return await conn.fetch(queries.GET_KIT_OPERATION_ITEMS, operation_id)
+            return await self.get_items_in_transaction(conn, operation_id)
+
+    async def get_items_in_transaction(self, conn, operation_id):
+        return await conn.fetch(queries.GET_KIT_OPERATION_ITEMS, operation_id)
 
     async def list_operations(
         self,

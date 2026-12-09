@@ -2,6 +2,7 @@
 from datetime import datetime
 from typing import List, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
+from app.core.schemas.batch_selection import BatchNumber, StockSelection
 from app.core.enums import ReSortingOperationItemRole, ReSortingOperationStatus
 from app.core.exceptions import ReSortingOperationValidationError
 
@@ -20,6 +21,15 @@ def _trimmed(value: str) -> str:
 
 class ReSortingOperationCreate(BaseModel):
     """Запрос на переидентификацию physical loose-остатка между двумя SKU."""
+
+    stock_selection: StockSelection = Field(
+        default="unbatched",
+        description="unbatched — только без партии; auto — любая доступная россыпь. Указанный GUID имеет приоритет.",
+    )
+    batch_number: BatchNumber | None = Field(
+        default=None,
+        description="Точная исходная партия; результат сохраняет её. Без GUID используется stock_selection.",
+    )
 
     from_product_id: str = Field(
         ...,
@@ -192,6 +202,9 @@ class ReSortingOperationLocationListResponse(BaseModel):
 class ReSortingOperationItemResponse(BaseModel):
     """Строка пересортицы, связанная с одним movement."""
 
+    batch_number: Optional[str] = None
+    document_number: Optional[str] = None
+
     item_id: int = Field(..., description="ID строки операции.")
     operation_id: int = Field(..., description="ID операции пересортицы.")
     role: ReSortingOperationItemRole = Field(
@@ -206,7 +219,9 @@ class ReSortingOperationItemResponse(BaseModel):
         },
     )
     product_id: str = Field(..., description="ID товара этой стороны операции.")
-    quantity: int = Field(..., description="Целое количество, равное quantity операции.")
+    quantity: int = Field(
+        ..., description="Количество данной партии; сумма по роли равна quantity операции."
+    )
     movement_id: Optional[int] = Field(None, description="ID связанного movement.")
     movement_created_at: Optional[datetime] = Field(
         None, description="Дата movement, часть составной audit-ссылки."

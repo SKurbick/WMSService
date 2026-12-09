@@ -211,16 +211,16 @@ INSERT INTO wms.kit_operation_items (
     role,
     product_id,
     quantity_per_kit,
-    total_quantity
+    total_quantity, batch_number
 )
-VALUES ($1, $2, $3, $4, $5)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING
     item_id,
     operation_id,
     role,
     product_id,
     quantity_per_kit,
-    total_quantity,
+    total_quantity, batch_number,
     movement_id,
     movement_created_at;
 """
@@ -241,7 +241,7 @@ INSERT INTO wms.movements (
     source_id,
     source_item_id
 )
-VALUES ($1, $2, $3, $4, $5, NULL, NULL, $6, $7, $8::jsonb, 'kit_operation', $9, $10)
+VALUES ($1, $2, $3, $4, $5, $11, NULL, $6, $7, $8::jsonb, 'kit_operation', $9, $10)
 RETURNING movement_id, created_at;
 """
 
@@ -257,7 +257,7 @@ RETURNING
     role,
     product_id,
     quantity_per_kit,
-    total_quantity,
+    total_quantity, batch_number,
     movement_id,
     movement_created_at;
 """
@@ -299,16 +299,11 @@ WHERE ko.operation_id = $1;
 """
 
 GET_KIT_OPERATION_ITEMS = """
-SELECT
-    item_id,
-    role,
-    product_id,
-    quantity_per_kit,
-    total_quantity,
-    movement_id
-FROM wms.kit_operation_items
-WHERE operation_id = $1
-ORDER BY item_id;
+SELECT i.*, d.document_number
+FROM wms.kit_operation_items i
+LEFT JOIN wms.receipt_documents d ON d.guid=i.batch_number
+WHERE i.operation_id = $1
+ORDER BY i.item_id;
 """
 
 LIST_KIT_OPERATIONS = """

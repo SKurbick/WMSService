@@ -146,6 +146,7 @@ async def test_nested_stock_kiz_move_unpack_and_detach_flow(setup):
         {
             "product_id": "tree-sku",
             "batch_number": None,
+            "document_number": None,
             "quantity": "9.00",
             "identified_quantity": 1,
         }

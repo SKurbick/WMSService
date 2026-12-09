@@ -229,6 +229,7 @@ class OperationsHistoryService:
             to_location_id=get("to_location_id"),
             to_location_code=get("to_location_code"),
             batch_number=get("batch_number"),
+            document_number=get("document_number"),
             container_code=get("container_code"),
             user_name=get("user_name"),
             reason=get("reason"),
@@ -355,16 +356,30 @@ class OperationsHistoryService:
         header_payload["raw_message"] = self._decode_json(header_payload["raw_message"], [])
         header = FbsShipmentHeader.model_validate(header_payload)
         candidates = {}
+        linked_by_item = {}
         for movement_row in movement_rows:
-            movement = self._movement(dict(movement_row))
+            movement_row = dict(movement_row)
+            movement = self._movement(movement_row)
             candidates.setdefault(movement.movement_id, []).append(movement)
+            if movement_row.get("linked_item_id") is not None:
+                linked_by_item.setdefault(movement_row["linked_item_id"], []).append(movement)
         items, warnings, movements, authors = [], [], {}, []
         for record in item_rows:
             row = dict(record)
             row["assembly_tasks"] = self._decode_json(row["assembly_tasks"], [])
             movement_id = row["movement_id"]
-            matches = candidates.get(movement_id, []) if movement_id is not None else []
-            if movement_id is None:
+            matches = (
+                linked_by_item.get(row["item_id"], [])
+                if "exact_movement_count" in row
+                else candidates.get(movement_id, [])
+                if movement_id is not None
+                else []
+            )
+            exact_count = row.get("exact_movement_count", 0)
+            if exact_count:
+                link_status = "resolved" if len(matches) == exact_count else "missing"
+                movement_event_id = matches[0].event_id if len(matches) == 1 else None
+            elif movement_id is None:
                 link_status, movement_event_id = "not_linked", None
             elif len(matches) == 1:
                 link_status, movement_event_id = "resolved", matches[0].event_id
@@ -373,6 +388,7 @@ class OperationsHistoryService:
             else:
                 link_status, movement_event_id = "ambiguous", None
             row["movement_link_status"], row["movement_event_id"] = link_status, movement_event_id
+            row["movement_event_ids"] = list(dict.fromkeys(m.event_id for m in matches))
             items.append(FbsShipmentDetailItem.model_validate(row))
             for movement in matches:
                 movements.setdefault(movement.event_id, movement)

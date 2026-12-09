@@ -2,6 +2,31 @@
 
 Источник: `docs/archive/snapshots/wms_schema.sql` плюс явно отмеченные требования, которые должны обеспечиваться приложением.
 
+## Партии документов после migration 20261209
+
+- NULL batch и пустая legacy строка различаются и при расходе ledger trigger;
+  новые API batch values непустые, без окружающих пробелов, до 50 символов.
+- Автовыбор блокирует available loose inventory rows через FOR UPDATE, затем
+  считает active КИЗ. Только NULL scope уменьшается на identified quantity.
+  Полный план расхода проверяется до записи kit/re-sorting movements; нехватка
+  откатывает всю transaction. Контейнерные строки не расходуются этим выбором.
+- Каждый kit consumption item и связанный movement имеют одинаковую партию и
+  количество. Kit/component result всегда NULL batch. При разделении по партиям
+  total_quantity строки — фактический расход этой партии, не всего компонента.
+- Re-sorting имеет пару строк на каждую использованную партию с одинаковыми batch
+  и quantity; суммы каждой стороны равны quantity заголовка.
+- В FBS task links и task results указывают фактические movements каждой партии;
+  при нескольких movements агрегированное legacy поле item.movement_id остаётся
+  NULL, точные связи хранятся на уровне СЗ. Повтор не списывает СЗ снова.
+- Единая история FBS читает точные координаты движений из СЗ/task results, не
+  только одиночное legacy поле item. Связанные движения не дублируют shipment
+  в списке/summary; чужое движение с тем же ID в другой partition не исключается
+  по точной связи. Legacy ambiguity без timestamp сохраняется как warning.
+- Дневная история остатков и turnover по умолчанию остаются суммой SKU по всем
+  партиям. Разбиение расхода на движения партий не меняет общий остаток и оборот.
+- receipt_items.stock_batch_number не backfill-ится: старые поступления и их
+  corrections остаются в NULL scope. Новые snapshots помечает receipt writer.
+
 ## Enforced by DB
 
 - После `20261021_normalize_kiz_code_prefix.sql` КИЗ и FBS bindings хранят 1–24

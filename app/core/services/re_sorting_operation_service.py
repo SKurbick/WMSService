@@ -1,5 +1,6 @@
 """Transactional product re-sorting service."""
 import json
+from app.core.services.batch_stock import lock_stock, allocate_stock, InsufficientBatchStock
 
 from app.core.enums import ReSortingOperationItemRole
 from app.core.exceptions import (
@@ -52,20 +53,23 @@ class ReSortingOperationService:
                 await self.repository.lock_operation_scope(
                     c, location["location_id"], data.from_product_id, data.to_product_id
                 )
-                stock = await self.repository.get_loose_inventory_for_update(
-                    c, data.from_product_id, location["location_id"]
-                )
-                if not stock or stock["quantity"] < data.quantity:
-                    non_loose = await self.repository.get_non_loose_inventory_quantity(
-                        c, data.from_product_id, location["location_id"]
+                # Lock both SKU scopes in canonical order, including existing destination
+                # rows, before consuming. Opposite transfers share this ordering.
+                sources = None
+                for pid in sorted((data.from_product_id, data.to_product_id)):
+                    rows = await lock_stock(
+                        c,
+                        pid,
+                        location["location_id"],
+                        selection=data.stock_selection,
+                        batch_number=data.batch_number,
                     )
-                    if non_loose and non_loose > 0:
-                        raise ReSortingOperationConflictError(
-                            "Исходный остаток существует только в партии/контейнере либо loose-остатка недостаточно"
-                        )
-                    raise ReSortingOperationConflictError(
-                        "Исходный loose-остаток отсутствует или его недостаточно"
-                    )
+                    if pid == data.from_product_id:
+                        sources = rows
+                try:
+                    allocations = allocate_stock(sources, data.quantity, whole_units=True)
+                except InsufficientBatchStock as error:
+                    raise ReSortingOperationConflictError(str(error)) from error
                 op = await self.repository.create_operation(
                     c,
                     operation_location_id=permission["operation_location_id"],
@@ -78,22 +82,32 @@ class ReSortingOperationService:
                     author=data.author,
                 )
                 items = []
-                for role, pid, from_l, to_l in (
-                    (
-                        ReSortingOperationItemRole.SOURCE_OUTGOING.value,
-                        data.from_product_id,
-                        location["location_id"],
-                        None,
-                    ),
-                    (
-                        ReSortingOperationItemRole.TARGET_INCOMING.value,
-                        data.to_product_id,
-                        None,
-                        location["location_id"],
-                    ),
-                ):
+                specs = [
+                    (allocation, role, pid, from_l, to_l)
+                    for allocation in allocations
+                    for role, pid, from_l, to_l in (
+                        (
+                            ReSortingOperationItemRole.SOURCE_OUTGOING.value,
+                            data.from_product_id,
+                            location["location_id"],
+                            None,
+                        ),
+                        (
+                            ReSortingOperationItemRole.TARGET_INCOMING.value,
+                            data.to_product_id,
+                            None,
+                            location["location_id"],
+                        ),
+                    )
+                ]
+                for allocation, role, pid, from_l, to_l in specs:
                     item = await self.repository.create_item(
-                        c, op["operation_id"], role, pid, data.quantity
+                        c,
+                        op["operation_id"],
+                        role,
+                        pid,
+                        int(allocation.quantity),
+                        allocation.batch_number,
                     )
                     metadata = {
                         "role": role,
@@ -107,12 +121,13 @@ class ReSortingOperationService:
                         pid,
                         from_l,
                         to_l,
-                        data.quantity,
+                        int(allocation.quantity),
                         data.author,
                         data.reason,
                         metadata,
                         op["operation_id"],
                         item["item_id"],
+                        allocation.batch_number,
                     )
                     items.append(
                         await self.repository.set_item_movement(
@@ -120,6 +135,7 @@ class ReSortingOperationService:
                         )
                     )
                 op = await self.repository.complete_operation(c, op["operation_id"])
+                items = await self.repository.get_items_in_transaction(c, op["operation_id"])
         return self._response(op, items)
 
     async def list_operation_locations(self, is_active=None, limit=50, offset=0):

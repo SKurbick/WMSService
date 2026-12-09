@@ -66,6 +66,7 @@ class BatchReportItem(BaseModel):
 
     product_id: str
     product_name: Optional[str] = None
+    document_number: Optional[str] = None
     batch_number: str = Field(..., description="Номер партии")
     location_code: str
     zone_type: Optional[str] = None

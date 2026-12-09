@@ -129,13 +129,6 @@ class ContainerMoveService:
             for kiz in contained_kiz:
                 kiz_by_product.setdefault(kiz["product_id"], []).append(kiz)
             for content in contents:
-                if content["batch_number"] is not None and kiz_by_product.get(
-                    content["product_id"]
-                ):
-                    raise KizConflictError(
-                        "КИЗ в контейнере нельзя сопоставить остатку с партией",
-                        error_code="KIZ_BATCH_NOT_SUPPORTED",
-                    )
                 if (
                     content["batch_number"] is None
                     and len(kiz_by_product.get(content["product_id"], [])) > content["quantity"]

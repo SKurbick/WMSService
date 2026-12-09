@@ -137,8 +137,12 @@ class ContainerExtractService:
                         raise ContainerOperationConflictError(
                             f"Недостаточно товара в контейнере для товара '{item.product_id}'"
                         )
-                    identified = await self.repository.count_active_container_kiz(
-                        conn, item.product_id, data.container_id
+                    identified = (
+                        await self.repository.count_active_container_kiz(
+                            conn, item.product_id, data.container_id
+                        )
+                        if item.batch_number is None
+                        else 0
                     )
                     unidentified_needed = item.quantity - Decimal(
                         len(selected_by_line[item.external_line_id])
@@ -249,11 +253,19 @@ class ContainerExtractService:
                         raise ContainerOperationConflictError(
                             "Итоговый остаток в контейнере не может быть отрицательным"
                         )
-                    loose_identified = await self.repository.count_active_loose_kiz(
-                        conn, item.product_id, location_id
+                    loose_identified = (
+                        await self.repository.count_active_loose_kiz(
+                            conn, item.product_id, location_id
+                        )
+                        if item.batch_number is None
+                        else 0
                     )
-                    contained_identified = await self.repository.count_active_container_kiz(
-                        conn, item.product_id, data.container_id
+                    contained_identified = (
+                        await self.repository.count_active_container_kiz(
+                            conn, item.product_id, data.container_id
+                        )
+                        if item.batch_number is None
+                        else 0
                     )
                     if (
                         Decimal(loose_identified) > state["loose_quantity"]

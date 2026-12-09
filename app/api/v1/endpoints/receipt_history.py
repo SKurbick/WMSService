@@ -5,11 +5,73 @@ from datetime import date
 from fastapi import APIRouter, Depends, Path, Query
 
 from app.api.v1.dependencies import get_receipt_history_service
+from app.api.v1.dependencies import get_receipt_history_repository
+from app.infrastructure.database.repositories.receipt_history_repository import (
+    ReceiptHistoryRepository,
+)
+from app.core.schemas.receipt_stock import ReceiptStockResponse, ReceiptZoneResponse
+from app.core.schemas.batch_selection import BatchNumber
+from app.core.enums import InventoryStatus
+from app.core.exceptions import ReceiptHistoryNotFoundError
 from app.core.schemas.receipt_history import ReceiptHistoryListResponse, ReceiptHistoryResponse
 from app.core.services.receipt_history_service import ReceiptHistoryService
 from app.api.v1.openapi_history import RECEIPT_EXAMPLES, RECEIPT_LIST_EXAMPLES, error_response
 
 router = APIRouter(prefix="/receipts", tags=["История WMS"])
+
+
+@router.get(
+    "",
+    response_model=ReceiptZoneResponse,
+    summary="Документы с остатками на зоне и дочерних адресах",
+    description="Положительные текущие остатки группируются по GUID документа и статусу. Включает россыпь и контейнеры во всём поддереве адресов. total — число групп документ/статус; неизвестная зона даёт 404.",
+)
+async def list_zone_documents(
+    location_code: str = Query(..., min_length=1),
+    status: InventoryStatus | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    repository: ReceiptHistoryRepository = Depends(get_receipt_history_repository),
+):
+    total, rows = await repository.get_zone_documents(
+        location_code, status.value if status else None, limit, offset
+    )
+    return dict(
+        location_code=location_code,
+        total=total,
+        limit=limit,
+        offset=offset,
+        items=[dict(r) for r in rows],
+    )
+
+
+@router.get(
+    "/{guid}/stock",
+    response_model=ReceiptStockResponse,
+    summary="Текущие остатки по GUID поступления",
+    description="Возвращает фактические остатки партии с адресами и контейнерами, независимо от исходного SKU документа после пересортицы. location_code ограничивает поддерево. Документ без остатка возвращает пустой список; неизвестный документ — 404. Номер документа актуальный.",
+)
+async def get_document_stock(
+    guid: BatchNumber,
+    location_code: str | None = Query(None, min_length=1),
+    status: InventoryStatus | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    repository: ReceiptHistoryRepository = Depends(get_receipt_history_repository),
+):
+    exists, document, total, rows = await repository.get_document_stock(
+        guid, location_code, status.value if status else None, limit, offset
+    )
+    if not exists:
+        raise ReceiptHistoryNotFoundError(f"Документ поступления '{guid}' не найден")
+    return dict(
+        guid=guid,
+        document_number=document["document_number"] if document else None,
+        total=total,
+        limit=limit,
+        offset=offset,
+        items=[dict(r) for r in rows],
+    )
 
 
 @router.get(

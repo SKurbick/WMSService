@@ -29,7 +29,7 @@ SELECT
 FROM wms.movements m
 JOIN public.products p ON m.product_id = p.id
 WHERE ($1::date IS NULL OR m.created_at >= $1)
-  AND ($2::date IS NULL OR m.created_at <= $2 + interval '1 day')
+  AND ($2::date IS NULL OR m.created_at < $2 + interval '1 day')
 GROUP BY m.product_id, p.name, p.category
 ORDER BY movements_count DESC
 LIMIT $3;
@@ -46,7 +46,7 @@ WITH product_movements AS (
         SUM(m.quantity) as total_quantity
     FROM wms.movements m
     JOIN public.products p ON m.product_id = p.id
-    WHERE m.created_at >= $1 AND m.created_at <= $2 + interval '1 day'
+    WHERE m.created_at >= $1::date AND m.created_at < $2::date + interval '1 day'
     GROUP BY m.product_id, p.name
 ),
 ranked_products AS (
@@ -82,8 +82,8 @@ WITH shipped AS (
         SUM(quantity) as shipped_quantity
     FROM wms.movements
     WHERE movement_type = 'ship'
-      AND created_at >= $1
-      AND created_at <= $2 + interval '1 day'
+      AND created_at >= $1::date
+      AND created_at < $2::date + interval '1 day'
     GROUP BY product_id
 ),
 avg_inventory AS (
@@ -121,6 +121,7 @@ SELECT
     i.product_id,
     p.name as product_name,
     i.batch_number,
+    (SELECT d.document_number FROM wms.receipt_documents d WHERE d.guid=i.batch_number) AS document_number,
     l.location_code,
     l.zone_type,
     SUM(i.quantity) as total_quantity,
@@ -129,9 +130,11 @@ SELECT
 FROM wms.inventory i
 JOIN public.products p ON i.product_id = p.id
 JOIN wms.locations l ON i.location_id = l.location_id
-LEFT JOIN wms.movements m ON i.product_id = m.product_id
-    AND i.batch_number = m.batch_number
-    AND m.movement_type = 'receive'
+LEFT JOIN (
+    SELECT product_id,batch_number,min(created_at) AS created_at
+    FROM wms.movements WHERE movement_type='receive'
+    GROUP BY product_id,batch_number
+) m ON i.product_id=m.product_id AND i.batch_number=m.batch_number
 WHERE ($1::varchar IS NULL OR i.product_id = $1)
   AND i.quantity > 0
   AND i.batch_number IS NOT NULL

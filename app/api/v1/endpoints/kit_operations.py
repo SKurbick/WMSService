@@ -105,7 +105,10 @@ async def deactivate_kit_operation_location(
         "комплект обратно на компоненты. `location_code` должен быть "
         "активной WMS-локацией, заранее разрешённой в `wms.operation_locations` для "
         "`operation_code='kit_operations'` и `scope='direct'`. Остатки меняются только "
-        "через `INSERT INTO wms.movements`; дочерние адреса не учитываются."
+        "через `INSERT INTO wms.movements`; дочерние адреса не учитываются. "
+        "Без новых полей расходуется только россыпь без партии. stock_selection=auto "
+        "разрешает несколько партий; source_batches задаёт точные GUID по исходным SKU. "
+        "Результат всегда без партии, исходные партии сохраняются в деталях истории."
     ),
     responses={
         201: {"description": "Операция выполнена и завершена со статусом completed."},

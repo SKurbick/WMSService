@@ -69,8 +69,10 @@ class ReSortingOperationRepository:
             v["author"],
         )
 
-    async def create_item(self, c, operation_id, role, product_id, quantity):
-        return await c.fetchrow(q.CREATE_ITEM, operation_id, role, product_id, quantity)
+    async def create_item(self, c, operation_id, role, product_id, quantity, batch_number=None):
+        return await c.fetchrow(
+            q.CREATE_ITEM, operation_id, role, product_id, quantity, batch_number
+        )
 
     async def create_movement(
         self,
@@ -84,6 +86,7 @@ class ReSortingOperationRepository:
         metadata,
         operation_id,
         item_id,
+        batch_number=None,
     ):
         return await c.fetchrow(
             q.CREATE_MOVEMENT,
@@ -96,6 +99,7 @@ class ReSortingOperationRepository:
             json.dumps(metadata, ensure_ascii=False),
             operation_id,
             item_id,
+            batch_number,
         )
 
     async def set_item_movement(self, c, item_id, movement_id, created_at):
@@ -110,7 +114,10 @@ class ReSortingOperationRepository:
 
     async def get_items(self, oid):
         async with self.pool.acquire() as c:
-            return await c.fetch(q.GET_ITEMS, oid)
+            return await self.get_items_in_transaction(c, oid)
+
+    async def get_items_in_transaction(self, c, oid):
+        return await c.fetch(q.GET_ITEMS, oid)
 
     async def list_operations(
         self,

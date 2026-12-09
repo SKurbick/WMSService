@@ -6,6 +6,19 @@
 
 ## Схемы, типы, views
 
+Дополнение 2026-12-09 (`20261209_add_document_batches.sql`):
+`receipt_items.stock_batch_number varchar(50)` хранит исходный scope для корректировок
+новых приходов, у старых NULL. `kit_operation_items.batch_number` и
+`re_sorting_operation_items.batch_number` сохраняют фактическую партию строки;
+unique пересортицы заменён на `(operation_id,role,batch_number) NULLS NOT DISTINCT`.
+View `wms.receipt_documents` выбирает актуальные реквизиты GUID из существующих
+snapshot/valid legacy rows по документному времени, затем приоритету snapshot и ID.
+Это read model, не новый writer документа; номер не копируется в stock/ledger.
+Movement trigger заменяет COALESCE-сравнение партии на `IS NOT DISTINCT FROM`.
+Для единой истории добавлены partial indexes на координаты списанных FBS tasks,
+их shipped_item_id и координаты written_off task results. История связывает
+многопартийные движения по точным ID/timestamp, не по reason или номеру документа.
+
 Дополнение 2026-11-24: `20261124_add_kiz_activation_inbox.sql` добавляет
 `wms.kiz_activation_requests` (уникальные source_system/external_operation_id,
 fingerprint, исходный нормализованный запрос и сохранённый результат) и

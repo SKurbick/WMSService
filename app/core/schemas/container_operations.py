@@ -12,6 +12,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.core.schemas.batch_selection import BatchNumber
 from app.core.json_validation import validate_jsonb_value
 from app.core.kiz_code import KizCode, KIZ_CODE_DESCRIPTION
 
@@ -33,7 +34,7 @@ class ContainerFillItem(BaseModel):
     external_line_id: Text200
     product_id: ProductId
     quantity: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
-    batch_number: str | None = Field(default=None, max_length=50)
+    batch_number: BatchNumber | None = None
     kiz_codes: list[KizCode] = Field(default_factory=list, description=KIZ_CODE_DESCRIPTION)
 
     _validate_text = field_validator("external_line_id", "product_id")(_text)
