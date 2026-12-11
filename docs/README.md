@@ -22,6 +22,8 @@
 Для разработки фронтенда: [КИЗ и контейнеры — порядок реализации экранов,
 жизненный путь и примеры запросов](flows/kiz_frontend_guide.md).
 
+[Партии по документам — новые и изменённые API для фронтенда](flows/document_batches_frontend_guide.md).
+
 [Контейнеры и товары без КИЗов — короткая памятка с запросами и просмотрами](flows/container_unmarked_frontend_guide.md).
 
 **Production-схема уже получена и проверена 2026-08-08.** Итоги находятся в [`database/production_schema_audit_2026-08-08.md`](database/production_schema_audit_2026-08-08.md).
