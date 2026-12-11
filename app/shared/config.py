@@ -1,7 +1,8 @@
 """Конфигурация приложения"""
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, SecretStr, model_validator
+from yarl import URL
 from typing import Literal, Optional
 
 
@@ -32,6 +33,8 @@ class Settings(BaseSettings):
 
     # RabbitMQ
     RABBITMQ_URL: str = "amqp://guest:guest@localhost:5672/"
+    RABBITMQ_USER: Optional[str] = None
+    RABBITMQ_PASSWORD: Optional[SecretStr] = None
     FBS_DELIVERED_QUEUE: str = Field(
         default="fbs2.orders.delivered.aggregated",
         validation_alias=AliasChoices("FBS_DELIVERED_QUEUE", "RABBITMQ_QUEUE"),
@@ -68,6 +71,18 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", case_sensitive=True, extra="ignore"
     )
+
+    @model_validator(mode="after")
+    def apply_rabbitmq_credentials(self) -> "Settings":
+        """Allow raw credentials in env without manual URL escaping."""
+        if self.RABBITMQ_USER is not None or self.RABBITMQ_PASSWORD is not None:
+            url = URL(self.RABBITMQ_URL)
+            if self.RABBITMQ_USER is not None:
+                url = url.with_user(self.RABBITMQ_USER)
+            if self.RABBITMQ_PASSWORD is not None:
+                url = url.with_password(self.RABBITMQ_PASSWORD.get_secret_value())
+            self.RABBITMQ_URL = str(url)
+        return self
 
     @property
     def database_url(self) -> str:

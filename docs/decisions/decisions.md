@@ -1380,3 +1380,12 @@ Ship movement и shipped event объединяются только по точ
 - Изменены только test-utility script и документация. Runtime endpoints,
   production migrations и бизнес-правила не менялись; известный конфликт
   `locations/find-available` остаётся отдельной задачей.
+
+
+## 2026-12-11 — подготовка перехода RabbitMQ на AMQPS
+
+- В локальных `.env` и `.env.production.host` подготовлен адрес `amqps://rabbitmq.star-vector.ru:5671/`, vhost `/`, сервисный пользователь `wms`. Секреты остаются в игнорируемых env-файлах; `.env.example` содержит пустой пароль.
+- Добавлены `RABBITMQ_USER` и `RABBITMQ_PASSWORD`: при задании они заменяют credentials в `RABBITMQ_URL` с корректным URL-кодированием. Старый формат полного URL поддерживается. Все четыре consumer продолжают использовать общий URL.
+- Read-only AMQPS-проверка сервисной учёткой успешна с проверкой TLS-сертификата. Passive checks подтвердили очереди `fbs2.orders.delivered.aggregated`, `fbs2.orders.stock.reservations`, `adapter.wms` и обменники `fbs2.orders`, `adapter.events`. Сообщения не читались; bindings и доставка от отправителей не проверялись. Очередь activation не задана и не проверялась.
+- Пользователь позднее подтвердил, что кластер уже перенесён; задача касается актуализации локального WMS. Сервис в рамках задачи не перезапускался. Passive checks не подтверждают bindings и полноту переноса сообщений старого брокера.
+- Добавлены три теста: совместимость полного URL, credentials со спецсимволами из dotenv, явный пустой пароль. Все 8 тестов `tests/test_rabbitmq_settings.py` прошли. HTTP API, бизнес-правила и схема БД не менялись.
