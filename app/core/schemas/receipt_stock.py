@@ -27,6 +27,8 @@ class ReceiptStockResponse(BaseModel):
 class ReceiptZoneItem(BaseModel):
     guid: str
     document_number: str | None
+    supplier_name: str | None = None
+    supplier_code: str | None = None
     status: str
     total_quantity: Decimal
     loose_quantity: Decimal

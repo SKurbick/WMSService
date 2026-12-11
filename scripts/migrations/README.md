@@ -418,6 +418,16 @@ extract и не меняет существующие physical quantities.
 Production apply агентом не выполнялся. Полный порядок, rollback и smoke checks:
 [B2.2 runbook](../../docs/flows/container_stage3b_phase_b22_extract.md).
 
+## Поставщик в списке документов на зоне — 2026-12-11
+
+После `20261209_add_document_batches.sql` и до обновления приложения применить
+`20261211_add_receipt_document_supplier_code.sql`. Скрипт добавляет `supplier_code`
+последней колонкой представления `wms.receipt_documents`, сохраняя порядок и типы
+существующих колонок и правила выбора актуальной записи. `CREATE OR REPLACE VIEW`
+сохраняет существующие grants. Таблицы, остатки и movements не изменяются.
+Повторное выполнение допустимо. При откате приложения представление можно оставить.
+Production apply агентом не выполнялся.
+
 ## 14. Container Stage 3B Phase B3
 
 После применённой B2.2 сначала вручную выполнить read-only

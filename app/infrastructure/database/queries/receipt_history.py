@@ -12,7 +12,7 @@ WHERE i.batch_number=$1 AND i.quantity>0
 """
 
 ZONE_DOCUMENTS = """
-SELECT i.batch_number AS guid,d.document_number,i.status,
+SELECT i.batch_number AS guid,d.document_number,d.supplier_name,d.supplier_code,i.status,
        sum(i.quantity) AS total_quantity,
        COALESCE(sum(i.quantity) FILTER (WHERE i.container_code IS NULL),0) AS loose_quantity,
        COALESCE(sum(i.quantity) FILTER (WHERE i.container_code IS NOT NULL),0) AS contained_quantity,
@@ -23,7 +23,7 @@ LEFT JOIN wms.receipt_documents d ON d.guid=i.batch_number
 WHERE i.batch_number IS NOT NULL AND i.quantity>0
   AND l.path <@ (SELECT path FROM wms.locations WHERE location_code=$1)
   AND ($2::text IS NULL OR i.status=$2)
-GROUP BY i.batch_number,d.document_number,i.status
+GROUP BY i.batch_number,d.document_number,d.supplier_name,d.supplier_code,i.status
 """
 
 LEGACY_REVISION_KEY_SQL = "COALESCE(update_document_datetime, document_created_at, supply_date)"

@@ -72,6 +72,8 @@ GET /api/receipts?location_code=PUSHKINO-ФБС&limit=50&offset=0
     {
       "guid": "2a0bc4ae-f323-11f1-8509-50ebf6b2ce7c",
       "document_number": "СТЦБ-003984",
+      "supplier_name": "Поставщик",
+      "supplier_code": "SUP-1",
       "status": "available",
       "total_quantity": "10.00",
       "loose_quantity": "10.00",
@@ -81,6 +83,8 @@ GET /api/receipts?location_code=PUSHKINO-ФБС&limit=50&offset=0
     {
       "guid": "65d2692f-f258-11f1-8509-50ebf6b2ce7c",
       "document_number": "СТЦБ-003960",
+      "supplier_name": null,
+      "supplier_code": null,
       "status": "available",
       "total_quantity": "10.00",
       "loose_quantity": "10.00",
@@ -95,6 +99,11 @@ GET /api/receipts?location_code=PUSHKINO-ФБС&limit=50&offset=0
 и не обязательно число разных GUID. При разных статусах один документ повторяется.
 `product_count` — число разных SKU внутри группы. `total_quantity` равно
 `loose_quantity + contained_quantity`.
+
+С обновлением от 11.12.2026 строки списка также содержат `supplier_name` и
+`supplier_code`. Они берутся из той же актуальной записи `wms.receipt_documents`,
+что и номер документа; неизвестные реквизиты возвращаются как `null`.
+До развёртывания обновления применить `20261211_add_receipt_document_supplier_code.sql`.
 
 Это документы **с остатками**, не полный архив поступлений. Остатки без партии
 сюда не входят. Документ исчезает из списка зоны после полного расхода/перемещения

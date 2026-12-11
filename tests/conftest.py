@@ -154,6 +154,7 @@ def kiz_database_template():
                 # Existing manual HTTP FBS prerequisite, not part of KIZ migration.
                 for migration in (
                     "20261209_add_document_batches.sql",
+                    "20261211_add_receipt_document_supplier_code.sql",
                 ):
                     await conn.execute((ROOT / "scripts/migrations" / migration).read_text())
                 await conn.execute(

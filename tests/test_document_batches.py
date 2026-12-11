@@ -230,6 +230,11 @@ async def test_concurrent_auto_operations_have_one_winner(batch_env):
 @pytest.mark.asyncio
 async def test_zone_documents_include_subtree_and_containers_without_double_count(batch_env):
     client, pool, zone, child, _ = batch_env
+    async with pool.acquire() as c:
+        await c.execute(
+            """UPDATE wms.receipt_items
+            SET supplier_name='Supplier A',supplier_code='SUP-A' WHERE guid='A'"""
+        )
     await receive(client, child, 5, "A")
     r = await client.post(
         "/api/containers/register",
@@ -254,6 +259,8 @@ async def test_zone_documents_include_subtree_and_containers_without_double_coun
     assert r.status_code == 200, r.text
     item = r.json()["items"][0]
     assert item["guid"] == "A" and Decimal(item["total_quantity"]) == 5
+    assert item["supplier_name"] == "Supplier A"
+    assert item["supplier_code"] == "SUP-A"
     assert Decimal(item["loose_quantity"]) == 3 and Decimal(item["contained_quantity"]) == 2
     r = await client.get(
         "/api/receipts/A/stock", params=dict(location_code=zone["location_code"], limit=1, offset=1)
@@ -263,6 +270,56 @@ async def test_zone_documents_include_subtree_and_containers_without_double_coun
     assert (
         await client.get("/api/receipts", params=dict(location_code="MISSING"))
     ).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_zone_documents_supplier_nulls_and_pagination(batch_env):
+    client, pool, zone, _, _ = batch_env
+    async with pool.acquire() as c:
+        await c.execute(
+            """UPDATE wms.receipt_items
+            SET supplier_name='Supplier A',supplier_code='SUP-A' WHERE guid='A'"""
+        )
+    await receive(client, zone, 2, "A")
+    await receive(client, zone, 3, "B")
+    # Multiple stock rows must not multiply quantities or split document groups.
+    await receive(client, zone, 4, "A", product="other")
+    params = dict(location_code=zone["location_code"], status="available", limit=1)
+    first = await client.get("/api/receipts", params=params)
+    second = await client.get("/api/receipts", params={**params, "offset": 1})
+    assert first.status_code == second.status_code == 200
+    assert first.json()["total"] == second.json()["total"] == 2
+    a, b = first.json()["items"][0], second.json()["items"][0]
+    assert a["guid"] == "A" and a["supplier_code"] == "SUP-A"
+    assert a["product_count"] == 2 and Decimal(a["total_quantity"]) == 6
+    assert b["guid"] == "B"
+    assert b["supplier_name"] is None and b["supplier_code"] is None
+
+
+@pytest.mark.asyncio
+async def test_zone_documents_supplier_follows_latest_valid_legacy_header(batch_env):
+    client, pool, zone, _, _ = batch_env
+    async with pool.acquire() as c:
+        await c.execute("DELETE FROM wms.receipt_items WHERE guid='B'")
+        await c.executemany(
+            """INSERT INTO public.supply_to_sellers_warehouse
+            (guid,document_number,supplier_name,supplier_code,local_vendor_code,
+             update_document_datetime,is_valid)
+            VALUES('B',$1,$2,$3,'part',$4::text::timestamp,$5)""",
+            [
+                ("OLD-B", "Old supplier", "OLD", "2026-01-01", True),
+                ("LATEST-B", "Latest supplier", "LATEST", "2026-02-01", True),
+                ("INVALID-B", "Invalid supplier", "INVALID", "2099-01-01", False),
+            ],
+        )
+    await receive(client, zone, 3, "B")
+    r = await client.get("/api/receipts", params=dict(location_code=zone["location_code"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["total"] == 1
+    item = r.json()["items"][0]
+    assert item["guid"] == "B" and item["document_number"] == "LATEST-B"
+    assert item["supplier_name"] == "Latest supplier" and item["supplier_code"] == "LATEST"
+    assert Decimal(item["total_quantity"]) == 3
 
 
 @pytest.mark.asyncio
