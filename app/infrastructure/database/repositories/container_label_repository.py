@@ -8,6 +8,10 @@ class ContainerLabelRepository:
     def __init__(self, pool):
         self.pool = pool
 
+    async def is_issued(self, number: int) -> bool:
+        async with self.pool.acquire() as conn:
+            return await conn.fetchval(queries.IS_ISSUED, number)
+
     @staticmethod
     def _check_request(batch, request):
         if batch["quantity"] != request.quantity or batch["label_size"] != request.label_size:

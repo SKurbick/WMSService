@@ -4,6 +4,13 @@ GET_BATCH = """
 SELECT * FROM wms.container_label_batches WHERE idempotency_key = $1
 """
 
+IS_ISSUED = """
+SELECT EXISTS (
+    SELECT 1 FROM wms.container_label_batches
+    WHERE $1::bigint BETWEEN first_number AND last_number
+)
+"""
+
 LOCK_COUNTER = """
 SELECT last_number FROM wms.container_label_counter WHERE singleton = true FOR UPDATE
 """

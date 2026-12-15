@@ -7,6 +7,16 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from app.core.json_validation import validate_jsonb_value
 
 
+class ContainerLabelCheckResponse(BaseModel):
+    qr_code: str = Field(description="Проверенный QR-код без нормализации.")
+    issued: bool = Field(
+        description=(
+            "Код принадлежит сохранённому диапазону выпуска системы. "
+            "Не подтверждает физическую печать или регистрацию контейнера."
+        )
+    )
+
+
 class ContainerLabelsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

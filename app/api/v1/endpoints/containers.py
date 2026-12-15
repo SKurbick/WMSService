@@ -16,7 +16,7 @@ from app.core.schemas.container import (
 from app.core.services.container_service import ContainerService
 from app.api.v1.dependencies import get_container_service
 from app.api.v1.dependencies import get_container_label_service
-from app.core.schemas.container_labels import ContainerLabelsRequest
+from app.core.schemas.container_labels import ContainerLabelCheckResponse, ContainerLabelsRequest
 from app.core.services.container_label_service import ContainerLabelService
 
 router = APIRouter(prefix="/containers", tags=["Контейнеры"])
@@ -109,6 +109,24 @@ async def generate_container_labels(
             "X-Label-Last-Code": f'C-{batch["last_number"]:08d}',
         },
     )
+
+
+@router.get(
+    "/qr-labels/check",
+    response_model=ContainerLabelCheckResponse,
+    summary="Проверить, выпущен ли QR-код системой",
+    description=(
+        "Проверяет точный код C-XXXXXXXX по сохранённым диапазонам выпусков наклеек. "
+        "Неизвестный код или другой формат возвращает issued=false. Резервирование "
+        "диапазона уже считается выпуском, даже если PDF ещё не сформирован. "
+        "Физическую печать и регистрацию контейнера не подтверждает; данные не изменяет."
+    ),
+)
+async def check_container_label(
+    qr_code: str = Query(..., min_length=1, max_length=100, examples=["C-00000001"]),
+    service: ContainerLabelService = Depends(get_container_label_service),
+):
+    return await service.check(qr_code)
 
 
 @router.post(

@@ -26,6 +26,74 @@ def label_app():
     return app
 
 
+@pytest.mark.parametrize("issued", [True, False])
+async def test_check_issued_code_without_registered_container(label_app, issued):
+    repository = AsyncMock()
+    repository.is_issued.return_value = issued
+    service = ContainerLabelService(repository)
+    label_app.dependency_overrides[get_container_label_service] = lambda: service
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=label_app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            "/api/containers/qr-labels/check", params={"qr_code": "C-00000001"}
+        )
+    assert response.status_code == 200
+    assert response.json() == {"qr_code": "C-00000001", "issued": issued}
+    repository.is_issued.assert_awaited_once_with(1)
+    repository.allocate.assert_not_awaited()
+    repository.save_pdf.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "qr_code",
+    [
+        "7856567", "TEST-WMS-BATCH", "c-00000001", "C-1", " C-00000001",
+        "C-00000001 ", "C-00000001\n", "C-000000001", "C-０００００００１",
+    ],
+)
+async def test_external_or_noncanonical_qr_is_not_issued(label_app, qr_code):
+    repository = AsyncMock()
+    service = ContainerLabelService(repository)
+    label_app.dependency_overrides[get_container_label_service] = lambda: service
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=label_app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            "/api/containers/qr-labels/check", params={"qr_code": qr_code}
+        )
+    assert response.status_code == 200
+    assert response.json() == {"qr_code": qr_code, "issued": False}
+    repository.is_issued.assert_not_awaited()
+
+
+@pytest.mark.parametrize("params", [{}, {"qr_code": ""}, {"qr_code": "x" * 101}])
+async def test_check_requires_bounded_nonempty_qr(label_app, params):
+    service = AsyncMock()
+    label_app.dependency_overrides[get_container_label_service] = lambda: service
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=label_app), base_url="http://test"
+    ) as client:
+        response = await client.get("/api/containers/qr-labels/check", params=params)
+    assert response.status_code == 422
+    service.check.assert_not_awaited()
+
+
+async def test_check_db_error_is_not_reported_as_unissued(label_app):
+    repository = AsyncMock()
+    repository.is_issued.side_effect = RuntimeError("database unavailable")
+    service = ContainerLabelService(repository)
+    label_app.dependency_overrides[get_container_label_service] = lambda: service
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=label_app, raise_app_exceptions=False),
+        base_url="http://test",
+    ) as client:
+        response = await client.get(
+            "/api/containers/qr-labels/check", params={"qr_code": "C-00000001"}
+        )
+    assert response.status_code == 500
+
+
 @pytest.mark.parametrize(
     "updates",
     [
