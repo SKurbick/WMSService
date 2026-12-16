@@ -203,3 +203,14 @@ batch-aware KIZ, account/owner restrictions и KIZ-aware adjustment. C1 их н�
 - Management API возвращает HTTP 401 для переданных учёток; bindings и права
   basic.consume не подтверждены. AMQPS-аутентификация и passive checks успешны,
   включая новый Docker-образ. [Результаты](../audit/rabbitmq_amqps_20261211.md).
+
+## Мягкие резервы ФБС — 2026-12-16
+
+- `open` (Integration + WMS owner): гарантирует ли отправитель порядок статусов
+  для одного заказа при повторах доставки? Передаёт ли он версию статуса или
+  время его изменения, и может ли заказ снова стать активным после `shipped`
+  или `burned`? Сейчас UPSERT применяет каждое принятое событие без сравнения
+  версий, поэтому `new` после `shipped` повторно активирует резерв.
+- `open` (Integration + Product owner): какие статусы, кроме `shipped` и `burned`,
+  означают снятие резерва? Например, `cancelled` сейчас записывается как
+  `unknown_status`, а активный резерв сохраняется.
