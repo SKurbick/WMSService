@@ -222,7 +222,7 @@ identity и item, выполнившим списание. Попытки и п�
 
 Audit всех входящих событий резервов хранится в `wms.stock_reservation_events`, включая успешные события, повторные события, неизвестные статусы, неизвестные товары и невалидные payload.
 
-Доступность товара читается из `wms.v_product_availability` и включает `physical_qty`, `reserved_qty`, `free_qty`, `shortage_qty`.
+Доступность товара читается из `wms.v_product_availability` и включает `physical_qty`, `reserved_qty`, `new_assembly_task`, `free_qty`, `shortage_qty`. В этом представлении `reserved_qty` исключает активные СЗ в `new`, а `new_assembly_task` содержит их число.
 
 ## Операции комплектов
 

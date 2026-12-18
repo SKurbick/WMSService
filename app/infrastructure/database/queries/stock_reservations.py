@@ -55,6 +55,7 @@ SELECT
     requested.product_id,
     COALESCE(v.physical_qty, 0)::numeric(20,3) AS physical_qty,
     COALESCE(v.reserved_qty, 0)::numeric(20,3) AS reserved_qty,
+    COALESCE(v.new_assembly_task, 0) AS new_assembly_task,
     COALESCE(v.free_qty, 0)::numeric(20,3) AS free_qty,
     COALESCE(v.shortage_qty, 0)::numeric(20,3) AS shortage_qty
 FROM (SELECT $1::text AS product_id) requested
@@ -67,12 +68,13 @@ SELECT
     product_id,
     COALESCE(physical_qty, 0)::numeric(20,3) AS physical_qty,
     COALESCE(reserved_qty, 0)::numeric(20,3) AS reserved_qty,
+    new_assembly_task,
     COALESCE(free_qty, 0)::numeric(20,3) AS free_qty,
     COALESCE(shortage_qty, 0)::numeric(20,3) AS shortage_qty
 FROM wms.v_product_availability
 WHERE ($1::text IS NULL OR product_id = $1)
   AND ($2::boolean IS NOT TRUE OR shortage_qty > 0)
-  AND ($3::boolean IS NOT TRUE OR reserved_qty > 0)
+  AND ($3::boolean IS NOT TRUE OR reserved_qty > 0 OR new_assembly_task > 0)
 ORDER BY product_id
 LIMIT $4 OFFSET $5;
 """
@@ -81,11 +83,13 @@ GET_AVAILABILITY_TOTALS = """
 SELECT
     COALESCE(SUM(physical_qty), 0)::numeric(20,3) AS physical_qty,
     COALESCE(SUM(reserved_qty), 0)::numeric(20,3) AS reserved_qty,
+    COALESCE(SUM(new_assembly_task), 0)::bigint AS new_assembly_task,
     COALESCE(SUM(free_qty), 0)::numeric(20,3) AS free_qty,
     COALESCE(SUM(shortage_qty), 0)::numeric(20,3) AS shortage_qty,
     COUNT(*)::bigint AS products_total,
     COUNT(*) FILTER (WHERE shortage_qty > 0)::bigint AS products_with_shortage,
-    COUNT(*) FILTER (WHERE reserved_qty > 0)::bigint AS products_with_active_reserve
+    COUNT(*) FILTER (WHERE reserved_qty > 0 OR new_assembly_task > 0)::bigint
+        AS products_with_active_reserve
 FROM wms.v_product_availability;
 """
 
@@ -107,7 +111,8 @@ WITH parent_location AS (
 ), global_reserved AS (
     SELECT
         r.product_id,
-        COALESCE(SUM(r.reserved_qty), 0)::numeric(20,3) AS reserved_qty
+        SUM(r.reserved_qty) FILTER (WHERE r.external_status <> 'new') AS reserved_qty,
+        COUNT(*) FILTER (WHERE r.external_status = 'new') AS new_assembly_task
     FROM wms.stock_reservation_orders r
     CROSS JOIN parent_location parent
     WHERE r.is_reserved = true
@@ -121,6 +126,7 @@ SELECT
     p.product_id,
     COALESCE(sp.physical_qty, 0)::numeric(20,3) AS physical_qty,
     COALESCE(gr.reserved_qty, 0)::numeric(20,3) AS reserved_qty,
+    COALESCE(gr.new_assembly_task, 0) AS new_assembly_task,
     (COALESCE(sp.physical_qty, 0) - COALESCE(gr.reserved_qty, 0))::numeric(20,3) AS free_qty,
     GREATEST(COALESCE(gr.reserved_qty, 0) - COALESCE(sp.physical_qty, 0), 0)::numeric(20,3) AS shortage_qty
 FROM product_ids p

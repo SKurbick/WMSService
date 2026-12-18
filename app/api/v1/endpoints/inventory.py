@@ -31,7 +31,15 @@ router = APIRouter(prefix="/inventory", tags=["Остатки"])
     "/availability",
     response_model=List[ProductAvailabilityResponse],
     summary="Получить доступность товаров",
-    description="Возвращает физический остаток, мягкий резерв, свободный остаток и нехватку по товарам.",
+    description=(
+        "Возвращает массив остатков по товарам по всей WMS с фильтрами и пагинацией. "
+        "Для каждого товара `physical_qty` учитывает остатки в статусе `available`, "
+        "а `reserved_qty` — активные мягкие резервы без статуса `new`. "
+        "`new_assembly_task` отдельно показывает число активных СЗ в `new`.\n\n"
+        "`free_qty = physical_qty - reserved_qty`, "
+        "`shortage_qty = max(reserved_qty - physical_qty, 0)`. "
+        "Фильтр `only_reserved=true` включает товары с активными СЗ в `new`."
+    ),
 )
 async def list_product_availability(
     product_id: Optional[str] = Query(None, description="ID товара"),
@@ -55,7 +63,15 @@ async def list_product_availability(
     "/availability/totals",
     response_model=ProductAvailabilityTotalsResponse,
     summary="Получить итоги доступности",
-    description="Возвращает агрегированные totals по физическим остаткам, резервам и нехватке.",
+    description=(
+        "Возвращает один объект с суммами `physical_qty`, `reserved_qty`, `new_assembly_task`, "
+        "`free_qty` и `shortage_qty` по всей WMS, а также числом товаров всего, "
+        "с нехваткой и с активным резервом, включая СЗ в `new`.\n\n"
+        "`free_qty` — сумма значений `physical_qty - reserved_qty` по товарам, "
+        "где `physical_qty` учитывает статус `available`, а `reserved_qty` исключает `new`. "
+        "`shortage_qty` — сумма значений `max(reserved_qty - physical_qty, 0)` по товарам. "
+        "`new_assembly_task` — суммарное число активных СЗ в `new`."
+    ),
 )
 async def get_availability_totals(
     service: StockReservationService = Depends(get_stock_reservation_service),
@@ -68,7 +84,14 @@ async def get_availability_totals(
     "/product/{product_id}/availability",
     response_model=ProductAvailabilityResponse,
     summary="Получить доступность товара",
-    description="Возвращает availability для одного product_id с учетом мягких резервов.",
+    description=(
+        "Возвращает один объект для `product_id` по всей WMS. `physical_qty` — "
+        "остаток в статусе `available`, `reserved_qty` — активные мягкие резервы без `new`, "
+        "`new_assembly_task` — число активных СЗ в `new`.\n\n"
+        "`free_qty = physical_qty - reserved_qty`, "
+        "`shortage_qty = max(reserved_qty - physical_qty, 0)`. "
+        "Если по `product_id` нет доступного остатка и активных резервов, все показатели равны нулю."
+    ),
 )
 async def get_product_availability(
     product_id: str = Path(..., description="ID товара"),
@@ -194,8 +217,17 @@ async def get_inventory_by_location(
 @router.get(
     "/location/{location_id}/availability",
     response_model=List[ProductAvailabilityResponse],
-    summary="Получить доступность по subtree локации",
-    description="Считает physical quantity внутри subtree локации и сопоставляет с глобальными мягкими резервами.",
+    summary="Получить доступность по локации и её дочерним локациям",
+    description=(
+        "Возвращает массив остатков по товарам. `physical_qty` учитывает положительные "
+        "остатки в статусе `available` в выбранной локации и её дочерних локациях. "
+        "`reserved_qty` и `new_assembly_task` считаются по товару во всей WMS: "
+        "количество в активных резервах без `new` и число активных СЗ в `new` соответственно.\n\n"
+        "`free_qty = physical_qty - reserved_qty`, "
+        "`shortage_qty = max(reserved_qty - physical_qty, 0)`. "
+        "`free_qty` по нескольким зонам нельзя суммировать, поскольку в каждой "
+        "из них вычитается один и тот же глобальный резерв."
+    ),
 )
 async def get_location_subtree_availability(
     location_id: int = Path(..., description="ID локации"),

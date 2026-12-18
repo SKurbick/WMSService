@@ -6,6 +6,13 @@ Alembic и автоматический migration runner в проекте от�
 
 ## Найденные файлы
 
+### Свободный остаток и СЗ в `new` — 17.12.2026
+
+После `../migrations.sql` и до запуска новой версии приложения применить
+`20261217_update_stock_availability.sql` через `psql -1 -v ON_ERROR_STOP=1`.
+Миграция заменяет расчёт `wms.v_product_availability` и добавляет поле
+`new_assembly_task`. Строки физических остатков и резервов сохраняются без изменений.
+
 ### Реестр СЗ ФБС WMS — 16.11.2026
 
 После movement registry, FBS task-level и FBS KIZ Stage 1 migrations применить

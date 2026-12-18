@@ -15,6 +15,7 @@ from app.core.exceptions import LocationNotFoundError
 from app.core.schemas.stock_reservation import ProductAvailabilityResponse
 from app.core.services.stock_reservation_service import StockReservationService
 from app.infrastructure.database.queries import stock_reservations as queries
+from app.main import app
 
 
 class FakeReservationRepository:
@@ -258,6 +259,7 @@ def test_availability_response_serializes_quantities_as_json_numbers():
         product_id="wild1605",
         physical_qty=Decimal("2.000"),
         reserved_qty=Decimal("1.000"),
+        new_assembly_task=3,
         free_qty=Decimal("1.000"),
         shortage_qty=Decimal("0.000"),
     )
@@ -266,6 +268,34 @@ def test_availability_response_serializes_quantities_as_json_numbers():
 
     assert payload["physical_qty"] == 2.0
     assert isinstance(payload["physical_qty"], float)
+    assert payload["new_assembly_task"] == 3
+    assert isinstance(payload["new_assembly_task"], int)
+
+
+@pytest.mark.parametrize(
+    ("path", "response_schema", "returns_array"),
+    [
+        ("/availability", "ProductAvailabilityResponse", True),
+        ("/availability/totals", "ProductAvailabilityTotalsResponse", False),
+        ("/product/{product_id}/availability", "ProductAvailabilityResponse", False),
+        ("/location/{location_id}/availability", "ProductAvailabilityResponse", True),
+    ],
+)
+def test_availability_openapi_documents_response_and_formula(path, response_schema, returns_array):
+    schema = app.openapi()
+    method = schema["paths"][f"/api/inventory{path}"]["get"]
+    response = method["responses"]["200"]["content"]["application/json"]["schema"]
+    if returns_array:
+        assert response["type"] == "array"
+        response = response["items"]
+
+    assert response["$ref"] == f"#/components/schemas/{response_schema}"
+    assert "physical_qty - reserved_qty" in method["description"]
+    assert "shortage_qty" in method["description"]
+    assert "new_assembly_task" in method["description"]
+    field = schema["components"]["schemas"][response_schema]["properties"]["new_assembly_task"]
+    assert field["type"] == "integer"
+    assert "new" in field["description"]
 
 
 def test_availability_sql_supports_filters_totals_and_location_subtree():

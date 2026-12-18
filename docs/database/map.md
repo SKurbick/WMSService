@@ -172,7 +172,7 @@ Snapshot поступлений из 1С: `receipt_item_id`, `guid`, `product_id
 
 Назначение: read-only view доступности товара с учетом физического available остатка и активного мягкого резерва.
 
-Поля по `scripts/migrations.sql`: `product_id`, `physical_qty`, `reserved_qty`, `free_qty`, `shortage_qty`. `free_qty` может быть отрицательным. Применение view в конкретном окружении не подтверждено.
+Поля после `20261217_update_stock_availability.sql`: `product_id`, `physical_qty`, `reserved_qty`, `free_qty`, `shortage_qty`, `new_assembly_task`. `reserved_qty` исключает активные резервы в `new`, а `new_assembly_task` показывает число таких СЗ. `free_qty` может быть отрицательным. Применение view в конкретном окружении не подтверждено.
 
 ## FBS source (2026-06-14)
 

@@ -48,10 +48,11 @@
 - `GET /api/inventory/container/{qr_code}` - остатки в контейнере.
 - `GET /api/inventory/location/{location_id}/loose` - россыпь в локации.
 - `GET /api/inventory/search` - поиск по товару, названию, партии или контейнеру.
-- `GET /api/inventory/availability` - список доступности товаров с фильтрами `product_id`, `only_shortage`, `only_reserved`, `limit` до 5000, `offset`.
-- `GET /api/inventory/availability/totals` - агрегаты доступности по всем товарам.
-- `GET /api/inventory/product/{product_id}/availability` - доступность товара: физический остаток, активный мягкий резерв, свободный остаток и нехватка.
-- `GET /api/inventory/location/{location_id}/availability` - доступность товаров по subtree локации с глобальным мягким резервом.
+- `GET /api/inventory/availability` — список доступности товаров с фильтрами `product_id`, `only_shortage`, `only_reserved`, `limit` до 5000, `offset`.
+- `GET /api/inventory/availability/totals` — суммы по товарам, включая число СЗ в `new`, и счётчики товаров.
+- `GET /api/inventory/product/{product_id}/availability` — доступность одного товара, включая число СЗ в `new`.
+- `GET /api/inventory/location/{location_id}/availability` — доступность по локации и её дочерним локациям с глобальными резервами и глобальным числом СЗ в `new` по товарам.
+- Во всех четырёх ответах `new_assembly_task` показывает число активных СЗ в `new`. `reserved_qty` исключает `new`, `free_qty` рассчитывается как `physical_qty - reserved_qty` по товару.
 - `GET /api/inventory/reservations` - read-only список текущих мягких резервов с фильтрами.
 - `GET /api/inventory/reservation-events` - read-only audit входящих событий резервов с фильтрами.
 

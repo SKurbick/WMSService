@@ -235,12 +235,14 @@ active на существующей россыпи, receipt import создаё
 
 ### Availability API
 
-- JSON-поля `physical_qty`, `reserved_qty`, `free_qty`, `shortage_qty` в availability responses отдаются числами, а не строками Decimal.
+- `reserved_qty` в ответах доступности включает активные мягкие резервы без статуса `new`. Отдельное целочисленное поле `new_assembly_task` показывает число активных СЗ в `new`.
+- `free_qty = physical_qty - reserved_qty`, `shortage_qty = max(reserved_qty - physical_qty, 0)`. СЗ в `new` не участвуют в этих формулах. Количества в JSON передаются числами.
 - `GET /api/inventory/availability` читает `wms.v_product_availability` и не изменяет `wms.inventory`, `wms.movements` или резервы.
 - `only_shortage=true` показывает только строки с `shortage_qty > 0`.
-- `only_reserved=true` показывает только строки с `reserved_qty > 0`.
+- `only_reserved=true` и `products_with_active_reserve` учитывают также товары, у которых есть только активные СЗ в `new`.
 - `GET /api/inventory/availability/totals` считает `shortage_qty` как `SUM(shortage_qty)` по строкам availability, а не как `GREATEST(SUM(reserved_qty) - SUM(physical_qty), 0)`.
-- `GET /api/inventory/location/{location_id}/availability` считает physical quantity внутри subtree локации через `wms.locations.path <@ parent.path`, а reserved quantity берет глобально по `product_id`.
+- `GET /api/inventory/availability/totals` суммирует `new_assembly_task` по всем товарам.
+- `GET /api/inventory/location/{location_id}/availability` считает физический остаток внутри поддерева локации через `wms.locations.path <@ parent.path`. `reserved_qty` и `new_assembly_task` берутся глобально по `product_id`.
 - Для location availability: `free_qty = physical_qty_in_location_subtree - reserved_qty_global`, `shortage_qty = GREATEST(reserved_qty_global - physical_qty_in_location_subtree, 0)`.
 
 ## Учёт сборочных заданий ФБС — 2026-11-16

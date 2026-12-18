@@ -19,24 +19,42 @@ class RabbitReservationMessage(BaseModel):
 
 
 class ProductAvailabilityResponse(BaseModel):
-    product_id: str
-    physical_qty: float = Field(default=0)
-    reserved_qty: float = Field(default=0)
-    free_qty: float = Field(default=0)
-    shortage_qty: float = Field(default=0)
+    product_id: str = Field(description="ID товара.")
+    physical_qty: float = Field(default=0, description="Физический остаток в статусе available.")
+    reserved_qty: float = Field(
+        default=0, description="Количество в активных резервах без статуса new."
+    )
+    new_assembly_task: int = Field(default=0, description="Число активных СЗ в статусе new.")
+    free_qty: float = Field(
+        default=0, description="physical_qty − reserved_qty. Может быть отрицательным."
+    )
+    shortage_qty: float = Field(default=0, description="max(reserved_qty − physical_qty, 0).")
 
     class Config:
         from_attributes = True
 
 
 class ProductAvailabilityTotalsResponse(BaseModel):
-    physical_qty: float = Field(default=0)
-    reserved_qty: float = Field(default=0)
-    free_qty: float = Field(default=0)
-    shortage_qty: float = Field(default=0)
-    products_total: int = Field(default=0)
-    products_with_shortage: int = Field(default=0)
-    products_with_active_reserve: int = Field(default=0)
+    physical_qty: float = Field(
+        default=0, description="Сумма физических остатков в статусе available."
+    )
+    reserved_qty: float = Field(
+        default=0, description="Общее количество в активных резервах без статуса new."
+    )
+    new_assembly_task: int = Field(default=0, description="Общее число активных СЗ в статусе new.")
+    free_qty: float = Field(default=0, description="Сумма свободных остатков по товарам.")
+    shortage_qty: float = Field(
+        default=0, description="Сумма нехваток, рассчитанных отдельно по товарам."
+    )
+    products_total: int = Field(
+        default=0, description="Число товаров с доступным остатком или активным резервом."
+    )
+    products_with_shortage: int = Field(
+        default=0, description="Число товаров с shortage_qty больше нуля."
+    )
+    products_with_active_reserve: int = Field(
+        default=0, description="Число товаров с активным резервом, включая СЗ в new."
+    )
 
     class Config:
         from_attributes = True
